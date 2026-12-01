@@ -226,6 +226,7 @@ supports_websockets = false
     }
     const hostsA = data(await call(threadA, 'list_demo_hosts'))
     const hostsB = data(await call(threadB, 'list_demo_hosts'))
+    let sessionBeforeMove
     assert.equal(hostsA.status, 'AUTHORIZED')
     assert.equal(hostsA.hosts.length, 1)
     assert.equal(hostsB.status, 'PROJECT_NOT_AUTHORIZED')
@@ -254,6 +255,7 @@ supports_websockets = false
       assert.equal(exec.exitCode, 23)
       assert.equal(exec.success, false)
       assert.equal(data(await call(threadA, 'close_session', sessionRef)).closed, true)
+      sessionBeforeMove = data(await call(threadA, 'create_session', { hostId: savedHost, mode: 'new' })).id
     }
     const forgedPath = await call(threadB, 'list_demo_hosts', { projectRoot: projectA })
     assert.ok(forgedPath.error || forgedPath.result?.isError)
@@ -312,4 +314,9 @@ supports_websockets = false
     const afterMove = data(await call(threadA, 'read_demo_session', { sessionId }))
     assert.equal(afterMove.marker, undefined, 'A session must no longer be accessible from a moved chat')
     assert.equal(afterMove.status, 'PROJECT_NOT_AUTHORIZED')
+    if (sessionBeforeMove) {
+      const reusedRoot = await call(threadA, 'read_session', { sessionId: sessionBeforeMove })
+      assert.equal(reusedRoot.result?.structuredContent?.status, 'SSH_SESSION_NOT_FOUND',
+        'The long-lived broker must reread the workspace after a chat moves')
+    }
   })

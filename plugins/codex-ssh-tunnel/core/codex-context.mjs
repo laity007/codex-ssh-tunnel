@@ -9,51 +9,103 @@ export function hostThreadId(meta) {
   return typeof id === 'string' && threadIdPattern.test(id) ? id : null
 }
 
-export async function readHostCwd(threadId, codexExecutable = 'codex') {
-  const child = spawn(codexExecutable, ['app-server', '--listen', 'stdio://'], {
+export async function readHostCwd(threadId, executable) {
+  const reader = new CodexThreadReader()
+  try {
+    return await reader.read(threadId, executable)
+  } finally {
+    reader.close()
+  }
+}
+
+export class CodexThreadReader {
+  #connection
+
+  async read(threadId, executable = 'codex') {
+    if (this.#connection?.executable !== executable) this.close()
+    this.#connection ??= launchReader(executable)
+    const connection = this.#connection
+    try {
+      await connection.ready
+      const result = await connection.request('thread/read', { threadId, includeTurns: false })
+      const thread = result?.thread
+      if (thread?.id !== threadId || typeof thread.cwd !== 'string' || !isAbsolute(thread.cwd)) {
+        throw new Error('Host did not resolve the thread')
+      }
+      return thread.cwd
+    } finally {
+      if (connection.failed && this.#connection === connection) this.close()
+    }
+  }
+
+  close() {
+    this.#connection?.close()
+    this.#connection = undefined
+  }
+}
+
+function launchReader(executable) {
+  const child = spawn(executable, ['app-server', '--listen', 'stdio://'], {
     stdio: ['pipe', 'pipe', 'ignore'],
     windowsHide: true,
   })
   const lines = createInterface({ input: child.stdout })
-  try {
-    return await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('Host lookup timed out')), 5000)
-      timeout.unref()
-      const settle = (error, cwd) => {
-        clearTimeout(timeout)
-        if (error) reject(error)
-        else resolve(cwd)
-      }
-      const send = (message) => child.stdin.write(JSON.stringify(message) + '\n')
-      child.once('error', settle)
-      child.once('exit', () => settle(new Error('Host lookup exited')))
-      child.stdin.on('error', settle)
-      lines.on('line', (line) => {
-        let message
-        try {
-          message = JSON.parse(line)
-        } catch {
-          settle(new Error('Invalid host response'))
-          return
-        }
-        if (message.id === 1 && message.result) {
-          send({ method: 'initialized' })
-          send({ id: 2, method: 'thread/read', params: { threadId, includeTurns: false } })
-        } else if (message.id === 2 || message.id === 1 && message.error) {
-          const thread = message.result?.thread
-          if (thread?.id !== threadId || typeof thread.cwd !== 'string' || !isAbsolute(thread.cwd)) {
-            settle(new Error('Host did not resolve the thread'))
-            return
-          }
-          settle(null, thread.cwd)
-        }
-      })
-      send({ id: 1, method: 'initialize', params: {
-        clientInfo: { name: 'codex_ssh_tunnel', version: '0.1.0' },
-      } })
-    })
-  } finally {
+  const pending = new Map()
+  let serial = 0
+  let failure
+
+  function stop(error) {
+    if (failure) return
+    failure = error
+    for (const { reject, timer } of pending.values()) {
+      clearTimeout(timer)
+      reject(error)
+    }
+    pending.clear()
     lines.close()
     child.kill()
+  }
+
+  child.once('error', () => stop(new Error('Host lookup could not start')))
+  child.once('exit', () => stop(new Error('Host lookup exited')))
+  child.stdin.on('error', () => stop(new Error('Host lookup input was closed')))
+  lines.on('line', (line) => {
+    let message
+    try {
+      message = JSON.parse(line)
+    } catch {
+      stop(new Error('Invalid host response'))
+      return
+    }
+    const request = pending.get(message.id)
+    if (!request) return
+    pending.delete(message.id)
+    clearTimeout(request.timer)
+    if (message.error) request.reject(new Error('Host declined the lookup'))
+    else request.resolve(message.result)
+  })
+
+  const send = (message) => child.stdin.write(JSON.stringify(message) + '\n')
+  function request(method, params) {
+    if (failure) return Promise.reject(failure)
+    if (pending.size >= 64) return Promise.reject(new Error('Host lookup is busy'))
+    return new Promise((resolve, reject) => {
+      const id = ++serial
+      const timer = setTimeout(() => stop(new Error('Host lookup timed out')), 5000)
+      timer.unref()
+      pending.set(id, { resolve, reject, timer })
+      send({ id, method, params })
+    })
+  }
+  const ready = request('initialize', {
+    clientInfo: { name: 'codex_ssh_tunnel', version: '0.3.1' },
+  }).then(() => send({ method: 'initialized' }), (error) => {
+    stop(error)
+    throw error
+  })
+  return {
+    executable, request, ready,
+    get failed() { return Boolean(failure) },
+    close: () => stop(new Error('Host lookup closed')),
   }
 }

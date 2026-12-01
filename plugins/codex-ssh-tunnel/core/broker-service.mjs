@@ -1,6 +1,7 @@
 import { brokerConfiguration, loadBrokerKey } from './broker-config.mjs'
 import { startBrokerTransport } from './broker-ipc.mjs'
 import { createBrokerOperations } from './broker-operations.mjs'
+import { CodexThreadReader } from './codex-context.mjs'
 import { HostStore } from './host-store.mjs'
 import { SessionRegistry } from './session-registry.mjs'
 import { WindowsSecrets } from './windows-secrets.mjs'
@@ -10,7 +11,8 @@ const secrets = new WindowsSecrets()
 const key = await loadBrokerKey(database, { secrets, initialize: true })
 const store = new HostStore(database)
 const sessions = new SessionRegistry({ store, secrets })
-const handler = createBrokerOperations({ store, sessions })
+const reader = new CodexThreadReader()
+const handler = createBrokerOperations({ store, sessions, lookup: (id, executable) => reader.read(id, executable) })
 let lastRequest = Date.now()
 let requests = 0
 let transport
@@ -36,6 +38,7 @@ if (transport) {
     stopping = true
     clearInterval(sweep)
     sessions.closeAll()
+    reader.close()
     await transport.close()
     store.close()
     key.fill(0)
