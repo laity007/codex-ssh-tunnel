@@ -181,7 +181,7 @@ supports_websockets = false
     const marketplace = stage.stdout.trim()
     await run(codex, ['plugin', 'marketplace', 'add', marketplace], { env, windowsHide: true })
     await run(codex, ['plugin', 'add', 'codex-ssh-tunnel@codex-ssh-tunnel-local'], { env, windowsHide: true })
-    if (savedHost) {
+    const startService = async () => {
       const serviceProgram = join(marketplace, 'plugins', 'codex-ssh-tunnel', 'core', 'broker-service.mjs')
       service = fork(serviceProgram, [], { env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
       serviceExit = once(service, 'exit')
@@ -191,27 +191,30 @@ supports_websockets = false
       ])
       assert.equal(ready, true, 'The packaged broker must initialize')
     }
-    child = spawn(codex, ['app-server', '--enable', 'enable_mcp_apps'], { env, windowsHide: true })
+    if (savedHost) await startService()
     let stderr = ''
-    child.stderr.on('data', (chunk) => {
-      stderr = (stderr + chunk).slice(-12000)
-    })
-    exit = once(child, 'exit')
-
-    const rpc = rpcClient(child)
+    let rpc
     const requireResult = async (method, params) => {
       const body = await rpc.request(method, params)
       assert.ok(!body.error, JSON.stringify(body.error) + '\n' + stderr)
       return body.result
     }
-    await requireResult('initialize', {
-      clientInfo: { name: 'codex_ssh_tunnel_test', version: '0.1.0' },
-      capabilities: { experimentalApi: true },
-    })
-    rpc.send({ method: 'initialized' })
+    const startApp = async () => {
+      child = spawn(codex, ['app-server', '--enable', 'enable_mcp_apps'], { env, windowsHide: true })
+      child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-12000) })
+      exit = once(child, 'exit')
+      rpc = rpcClient(child)
+      await requireResult('initialize', {
+        clientInfo: { name: 'codex_ssh_tunnel_test', version: '0.1.0' },
+        capabilities: { experimentalApi: true },
+      })
+      rpc.send({ method: 'initialized' })
+    }
+    await startApp()
     const threadA = (await requireResult('thread/start', { cwd: projectA })).thread.id
     const threadB = (await requireResult('thread/start', { cwd: projectB })).thread.id
-    for (const threadId of [threadA, threadB]) {
+    const threadC = savedHost ? (await requireResult('thread/start', { cwd: projectA })).thread.id : null
+    for (const threadId of [threadA, threadB, threadC].filter(Boolean)) {
       const { turn } = await requireResult('turn/start', {
         threadId, input: [{ type: 'text', text: 'Check which SSH fixture hosts this project can see.' }],
       })
@@ -237,7 +240,7 @@ supports_websockets = false
       assert.equal(authorized.status, 'OK')
       assert.equal(authorized.hosts[0]?.id, savedHost)
       assert.equal(authorized.hosts[0]?.identityFile, undefined)
-      assert.deepEqual(data(await call(threadB, 'list_hosts')), { status: 'OK', hosts: [] })
+      assert.deepEqual(data(await call(threadB, 'list_hosts')), { status: 'OK', hosts: [], projectName: 'B' })
       const opened = data(await call(threadA, 'create_session', { hostId: savedHost }))
       assert.equal(opened.state, 'connected')
       const sessionRef = { sessionId: opened.id }
@@ -252,6 +255,11 @@ supports_websockets = false
         if (output.text.includes('M2 shared marker')) break
       }
       assert.match(output.text, /M2 shared marker\r/)
+      const [fromFirst, fromSecond] = await Promise.all([
+        call(threadA, 'read_session', sessionRef), call(threadC, 'read_session', sessionRef),
+      ])
+      assert.equal(data(fromFirst).text, data(fromSecond).text)
+      assert.equal(data(fromFirst).generation, data(fromSecond).generation)
       const exec = data(await call(threadA, 'exec', { ...sessionRef, command: 'fixture-fail' }))
       assert.equal(exec.exitCode, 23)
       assert.equal(exec.success, false)
@@ -306,15 +314,15 @@ supports_websockets = false
 
     const modelResults = rpc.events.flatMap(({ method, params }) =>
       method === 'item/completed' && params.item.type === 'mcpToolCall' ? [params.item] : [])
-    assert.equal(modelResults.length, 2,
-      'Loopback model issued a normal MCP tool call on both threads: ' +
+    assert.equal(modelResults.length, threadC ? 3 : 2,
+      'Loopback model issued a normal MCP tool call on every thread: ' +
       JSON.stringify(fixture.requests.map(({ tools, input }) => ({
         tools: tools?.map(({ name, type, tools }) => [type, name, tools?.map(({ name }) => name)]),
         input: input?.map(({ type }) => type),
       }))))
-    assert.deepEqual(modelResults.map(({ result }) => result?.structuredContent?.project), ['A', 'B'])
+    assert.deepEqual(modelResults.map(({ result }) => result?.structuredContent?.project), threadC ? ['A', 'B', 'A'] : ['A', 'B'])
     assert.deepEqual(modelResults.map(({ result }) => result?.structuredContent?.status),
-      ['AUTHORIZED', 'PROJECT_NOT_AUTHORIZED'])
+      threadC ? ['AUTHORIZED', 'PROJECT_NOT_AUTHORIZED', 'AUTHORIZED'] : ['AUTHORIZED', 'PROJECT_NOT_AUTHORIZED'])
     assert.ok(fixture.requests.length >= 4)
 
     const { turn: moved } = await requireResult('turn/start', {
@@ -332,5 +340,18 @@ supports_websockets = false
       const reusedRoot = await call(threadA, 'read_session', { sessionId: sessionBeforeMove })
       assert.equal(reusedRoot.result?.structuredContent?.status, 'SSH_SESSION_NOT_FOUND',
         'The long-lived broker must reread the workspace after a chat moves')
+      child.stdin.end()
+      await exit
+      await startApp()
+      await requireResult('thread/resume', { threadId: threadC, cwd: projectA })
+      const afterAppRestart = data(await call(threadC, 'list_sessions'))
+      assert.ok(afterAppRestart.sessions.some(({ id }) => id === sessionBeforeMove))
+      service.disconnect()
+      await serviceExit
+      await startService()
+      assert.deepEqual(data(await call(threadC, 'list_sessions')), { sessions: [] })
+      const persisted = data(await call(threadC, 'list_hosts'))
+      assert.equal(persisted.hosts[0].id, savedHost)
+      assert.equal(persisted.hosts[0].trusted, true)
     }
   })

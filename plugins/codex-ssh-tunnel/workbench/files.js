@@ -1,4 +1,5 @@
 window.createSftpPanel = function createSftpPanel(call, showTerminal) {
+  const t = window.sshWorkbenchLocale.translate
   const element = (name) => document.getElementById(name)
   const files = element('files')
   const terminalTab = element('show-terminal')
@@ -23,7 +24,7 @@ window.createSftpPanel = function createSftpPanel(call, showTerminal) {
   let starting = false
   let dragged
 
-  const setStatus = (value) => { status.textContent = value }
+  const setStatus = (value) => { status.textContent = t(value) }
   const report = (error) => setStatus(error.message || String(error))
   function setTools() {
     const busy = Boolean(job || starting)
@@ -179,7 +180,7 @@ window.createSftpPanel = function createSftpPanel(call, showTerminal) {
     starting = true
     setTools()
     try {
-      const action = await confirm((direction === 'upload' ? 'Upload to ' : 'Download to ') + targetPath + '?')
+      const action = await confirm(t(direction === 'upload' ? 'Upload to {0}?' : 'Download to {0}?', targetPath))
       if (action === null || id !== sessionId) return
       const options = { sessionId: id, direction,
         localPath: direction === 'upload' ? sourcePath : targetPath,
@@ -187,7 +188,7 @@ window.createSftpPanel = function createSftpPanel(call, showTerminal) {
       // Default to exclusive creation; a deliberate second confirmation enables replacement.
       const existing = Array.from(to.list.children).some((button) => button.textContent === name)
       if (existing) {
-        if ((await confirm('Replace ' + targetPath + '?')) === null || id !== sessionId) return
+        if ((await confirm(t('Replace {0}?', targetPath))) === null || id !== sessionId) return
         options.overwrite = true
       }
       const created = await call('start_file_transfer', options)
@@ -200,8 +201,8 @@ window.createSftpPanel = function createSftpPanel(call, showTerminal) {
     try {
       const result = await call('file_transfer_status', { transferId: current.id })
       if (job !== current) return
-      const suffix = result.remoteMayContainPartial ? ' · The remote destination may contain partial data.' : ''
-      setStatus((result.code ?? result.state) + ' · ' + result.bytes.toLocaleString() + ' bytes' + suffix)
+      const suffix = result.remoteMayContainPartial ? ' · ' + t('The remote destination may contain partial data.') : ''
+      setStatus(t(result.code ?? result.state) + ' · ' + t('{0} bytes', result.bytes.toLocaleString()) + suffix)
       if (result.state === 'running' || result.state === 'cancelling') {
         timer = setTimeout(() => void poll(current), 250)
         return
@@ -241,14 +242,14 @@ window.createSftpPanel = function createSftpPanel(call, showTerminal) {
       const path = entry && joined(remote.path, entry.name)
       if (action === 'preview') {
         const result = await call('sftp_read_text', { sessionId: id, remotePath: path })
-        if (id === sessionId) await confirm(path + (result.truncated ? ' · Preview truncated' : ''), { content: result.text })
+        if (id === sessionId) await confirm(path + (result.truncated ? ' · ' + t('Preview truncated') : ''), { content: result.text })
         return
       }
       if (action === 'delete') {
-        if ((await confirm('Delete ' + path + '?')) === null || id !== sessionId) return
+        if ((await confirm(t('Delete {0}?', path))) === null || id !== sessionId) return
         await call('sftp_delete', { sessionId: id, remotePath: path })
       } else {
-        const name = await confirm(action === 'mkdir' ? 'Create a remote folder' : 'Rename ' + path,
+        const name = await confirm(action === 'mkdir' ? t('Create a remote folder') : t('Rename {0}', path),
           { initial: action === 'mkdir' ? '' : entry.name })
         if (name === null || id !== sessionId) return
         if (!name || name === '.' || name === '..' || /[/\\\0]/.test(name)) throw new Error('Enter a single file or folder name.')

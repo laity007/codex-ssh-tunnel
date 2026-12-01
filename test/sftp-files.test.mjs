@@ -104,6 +104,9 @@ test('authenticated SFTP operations round-trip bytes and preserve the old target
   const getStatus = (id, thread = threadA) => call('file_transfer_status', { transferId: id }, thread)
   await assert.rejects(() => getStatus(first.id, threadB), { code: 'SFTP_TRANSFER_NOT_FOUND' })
   await until(async () => (await getStatus(first.id)).bytes > 0)
+  const alternate = (await call('create_session', { hostId, mode: 'new' })).id
+  await assert.rejects(() => call('sftp_download', { ...args, sessionId: alternate }),
+    { code: 'SFTP_TARGET_BUSY' })
   await call('cancel_file_transfer', { transferId: first.id })
   await until(async () => (await getStatus(first.id)).state === 'cancelled')
   assert.equal(digest(await readFile(join(root, 'roundtrip.bin'))), digest(binary))

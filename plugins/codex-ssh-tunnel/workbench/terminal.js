@@ -1,4 +1,5 @@
 (() => {
+  const { translate: t, setLanguage } = window.sshWorkbenchLocale
   const view = Object.fromEntries(
     ['hosts', 'sessions', 'connect', 'close', 'refresh', 'status', 'terminal']
       .map((name) => [name, document.getElementById(name)]))
@@ -24,7 +25,8 @@
 
   const send = (message) => window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*')
   const setStatus = (message) => {
-    if (view.status.textContent !== message) view.status.textContent = message
+    const translated = t(message)
+    if (view.status.textContent !== translated) view.status.textContent = translated
   }
   const showError = (error) => setStatus(messages[error.message] || error.message)
 
@@ -58,7 +60,7 @@
 
   function renderOptions(select, items, label, placeholder) {
     const previous = select.value
-    select.replaceChildren(new Option(placeholder, ''))
+    select.replaceChildren(new Option(t(placeholder), ''))
     for (const entry of items) select.add(new Option(label(entry), entry.id))
     if (items.some(({ id }) => id === previous)) select.value = previous
     select.disabled = items.length === 0
@@ -68,6 +70,9 @@
     view.refresh.disabled = true
     try {
       const hostResult = await call('list_hosts')
+      const project = document.getElementById('project-name')
+      project.hidden = !hostResult.projectName
+      project.textContent = hostResult.projectName ? t('Project: {0}', hostResult.projectName) : ''
       renderOptions(view.hosts, hostResult.hosts, (host) => host.name + ' · ' + host.host, 'Select a host')
       view.connect.disabled = !view.hosts.value
       if (hostResult.status !== 'OK') {
@@ -76,11 +81,11 @@
         throw new Error(hostResult.status)
       }
       const listing = await call('list_sessions')
-      renderOptions(view.sessions, listing.sessions, (a) => a.hostId.slice(0, 8) + ' · ' + a.state, 'Select a session')
+      renderOptions(view.sessions, listing.sessions, (a) => a.hostId.slice(0, 8) + ' · ' + t(a.state), 'Select a session')
       for (let i = 0; i < listing.sessions.length; i++) {
         const session = listing.sessions[i]
         const host = hostResult.hosts.find(({ id }) => id === session.hostId)
-        if (host) view.sessions.options[i + 1].text = host.name + ' · ' + session.state
+        if (host) view.sessions.options[i + 1].text = host.name + ' · ' + t(session.state)
       }
       if (selected && !listing.sessions.some(({ id }) => id === selected.id)) selectSession('')
       if (!selected) {
@@ -116,9 +121,9 @@
       if (selected !== current) return
       if (result.reset) {
         terminal.reset()
-        terminal.write('[Reconnected. A new shell has started.]\r\n')
+        terminal.write(t('[Reconnected. A new shell has started.]') + '\r\n')
       }
-      if (result.dropped) terminal.write('[Older terminal output was discarded.]\r\n')
+      if (result.dropped) terminal.write(t('[Older terminal output was discarded.]') + '\r\n')
       if (result.text) terminal.write(result.text)
       current.cursor = result.cursor
       current.generation = result.generation
@@ -156,6 +161,7 @@
   view.hosts.addEventListener('change', () => { view.connect.disabled = !view.hosts.value })
   view.sessions.addEventListener('change', () => selectSession(view.sessions.value))
   view.refresh.addEventListener('click', () => void reload())
+  window.addEventListener('ssh-language-change', () => { if (terminal) void reload() })
   view.connect.addEventListener('click', async () => {
     view.connect.disabled = true
     setStatus('Connecting…')
@@ -183,10 +189,11 @@
 
   async function initialize() {
     try {
-      await request('ui/initialize', {
+      const handshake = await request('ui/initialize', {
         appInfo: { name: 'SSH Workbench', version: '0.4.0' },
         appCapabilities: {}, protocolVersion: '2026-01-26',
       })
+      setLanguage(handshake?.hostContext?.locale ?? navigator.language)
       send({ method: 'ui/notifications/initialized' })
       terminal = new window.Terminal({
         cursorBlink: true, fontFamily: 'Consolas, monospace', fontSize: 13, scrollback: 2000,

@@ -16,12 +16,18 @@
       <DockPanel Grid.Column="0">
         <StackPanel DockPanel.Dock="Top">
           <TextBlock FontWeight="SemiBold" Text="Saved hosts" Margin="0,0,0,5"/>
-          <WrapPanel><Button x:Name="NewHost" Content="New host"/><Button x:Name="DeleteHost" Content="Delete"/></WrapPanel>
+          <WrapPanel><Button x:Name="NewHost" Content="New host"/><Button x:Name="DeleteHost" Content="Delete"/><Button x:Name="BrowseOpenSsh" Content="OpenSSH config"/></WrapPanel>
         </StackPanel>
         <ListBox x:Name="HostList" DisplayMemberPath="name" AutomationProperties.Name="Saved hosts"/>
       </DockPanel>
       <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="0,0,8,0">
+          <StackPanel x:Name="OpenSshPreview" Visibility="Collapsed">
+            <Label Content="OpenSSH import preview" Target="{Binding ElementName=OpenSshEntries}"/>
+            <ComboBox x:Name="OpenSshEntries" DisplayMemberPath="alias"/>
+            <TextBlock x:Name="OpenSshWarnings" TextWrapping="Wrap" Margin="0,5"/>
+            <Button x:Name="ApplyOpenSsh" HorizontalAlignment="Left" Content="Use selected settings"/>
+          </StackPanel>
           <Label Content="Name" Target="{Binding ElementName=HostName}"/>
           <TextBox x:Name="HostName" MaxLength="255"/>
           <Grid>
@@ -31,7 +37,7 @@
             <StackPanel Grid.Column="4"><Label Content="SSH user" Target="{Binding ElementName=Username}"/><TextBox x:Name="Username" MaxLength="255"/></StackPanel>
           </Grid>
           <Label Content="Authentication" Target="{Binding ElementName=Auth}"/>
-          <ComboBox x:Name="Auth" Margin="0,2,0,7"><ComboBoxItem Content="key"/><ComboBoxItem Content="password"/></ComboBox>
+          <ComboBox x:Name="Auth" Margin="0,2,0,7"><ComboBoxItem Tag="key" Content="Key file"/><ComboBoxItem Tag="password" Content="Password"/></ComboBox>
           <Label Content="Private key file" Target="{Binding ElementName=KeyFile}"/>
           <DockPanel><Button x:Name="BrowseKey" DockPanel.Dock="Right" Content="Browse"/><TextBox x:Name="KeyFile"/></DockPanel>
           <Label Content="Password or key passphrase" Target="{Binding ElementName=Secret}"/>

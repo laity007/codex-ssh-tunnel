@@ -16,7 +16,7 @@ export class TransferError extends Error {
   }
 }
 
-export async function performSftp(method, args, { sftp, root, signal, recheck, progress = () => {} }) {
+export async function performSftp(method, args, { sftp, root, signal, recheck, progress = () => {}, hostId, claimDestination }) {
   const remote = remotePath(args.remotePath ?? '.')
   const call = (name, ...parameters) => invoke(sftp, signal, name, ...parameters)
   try {
@@ -58,10 +58,19 @@ export async function performSftp(method, args, { sftp, root, signal, recheck, p
         await call(entry.isDirectory() ? 'rmdir' : 'unlink', remote)
         return { deleted: true }
       }
-      case 'sftp_upload':
-        return await upload(sftp, root, args, remote, signal, recheck, progress)
-      case 'sftp_download':
-        return await download(sftp, root, args, remote, signal, recheck, progress)
+      case 'sftp_upload': {
+        const parent = await call('realpath', posix.dirname(remote))
+        const release = claimDestination('remote:' + hostId + ':' + posix.join(parent, posix.basename(remote)))
+        try { return await upload(sftp, root, args, remote, signal, recheck, progress) }
+        finally { release() }
+      }
+      case 'sftp_download': {
+        const target = await checkedProjectPath(root, args.localPath, { missing: true, kind: 'file' })
+        const key = process.platform === 'win32' ? target.path.toLowerCase() : target.path
+        const release = claimDestination('local:' + key)
+        try { return await download(sftp, root, args, remote, signal, recheck, progress, target) }
+        finally { release() }
+      }
       default:
         throw new ProjectFileError('BROKER_UNKNOWN_OPERATION')
     }
@@ -99,8 +108,7 @@ async function upload(sftp, root, args, remote, signal, recheck, progress) {
   }
 }
 
-async function download(sftp, root, args, remote, signal, recheck, progress) {
-  const target = await checkedProjectPath(root, args.localPath, { missing: true, kind: 'file' })
+async function download(sftp, root, args, remote, signal, recheck, progress, target) {
   if (target.exists && !args.overwrite) throw new ProjectFileError('LOCAL_TARGET_EXISTS')
   const temporary = join(dirname(target.path), '.codex-ssh-' + randomUUID() + '.part')
   let bytes = 0

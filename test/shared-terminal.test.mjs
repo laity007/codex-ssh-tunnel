@@ -91,6 +91,10 @@ test('SSH registry shares one PTY, preserves input and rejects old authorization
   const ok = await sessions.exec(projectA, { sessionId, command: 'fixture-marker' })
   assert.equal(ok.success, true)
   assert.equal(ok.exitCode, 0)
+  const large = await sessions.exec(projectA, { sessionId, command: 'fixture-large' })
+  assert.equal(large.success, true)
+  assert.equal(large.truncated, true)
+  assert.equal(Buffer.byteLength(large.stdout), 256 * 1024)
 
   fixture.disconnect()
   await until(() => sessions.list(projectA).find((record) => record.state === 'reconnecting'))
@@ -98,10 +102,15 @@ test('SSH registry shares one PTY, preserves input and rejects old authorization
   const reconnected = await sessions.read(projectA, { sessionId, cursor: echo.cursor, generation: echo.generation })
   assert.equal(reconnected.generation, 2)
   assert.equal(reconnected.reset, true)
+  const idle = await sessions.create(projectA, { hostId, mode: 'new' })
+  const now = Date.now()
+  sessions.revalidate(now + 15 * 60 * 1000 + 1)
+  assert.equal(sessions.list(projectA).some(({ id }) => id === idle.id), false)
+  const replacement = await sessions.create(projectA, { hostId })
   store.revoke(projectA, hostId)
   sessions.revalidate()
   assert.deepEqual(sessions.list(projectA), [])
-  await assert.rejects(() => sessions.send(projectA, { sessionId, input: 'stale' }), {
+  await assert.rejects(() => sessions.send(projectA, { sessionId: replacement.id, input: 'stale' }), {
     code: 'SSH_SESSION_NOT_FOUND',
   })
 })

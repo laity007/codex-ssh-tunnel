@@ -24,7 +24,7 @@ const tools = [
     description: 'Open the project SSH workbench and shared terminal beside this conversation.',
     inputSchema: emptyInput,
     _meta: {
-      ui: { resourceUri: terminalUri },
+      ui: { resourceUri: terminalUri, visibility: ['app'] },
       'openai/ui': { entrypoints: [{ type: 'thread' }] },
     },
   },

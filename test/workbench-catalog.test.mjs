@@ -20,5 +20,7 @@ test('ordinary installs advertise only the functional SSH workbench', async () =
   assert.deepEqual(tools.filter((tool) => tool._meta?.['openai/ui']?.entrypoints)
     .map(({ name, title }) => ({ name, title })), [{ name: 'open_ssh_workbench', title: 'SSH Workbench' }])
   assert.equal(tools.some(({ name }) => name.includes('demo')), false)
+  assert.equal(tools.filter((item) => !item._meta?.ui?.visibility ||
+    item._meta.ui.visibility.includes('model')).length, 17)
   assert.deepEqual(results.find(({ id }) => id === 1).result.resources.map(({ name }) => name), ['SSH Workbench'])
 })

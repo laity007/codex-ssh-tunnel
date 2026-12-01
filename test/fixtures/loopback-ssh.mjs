@@ -56,12 +56,13 @@ export async function startLoopbackSsh({ hostKey = key, port = 0, privateKey, sf
           })
         })
         session.on('exec', (acceptExec, rejectExec, info) => {
-          if (!['fixture-marker', 'fixture-fail', 'fixture-signal', 'fixture-wait'].includes(info.command)) {
+          if (!['fixture-marker', 'fixture-fail', 'fixture-signal', 'fixture-wait', 'fixture-large'].includes(info.command)) {
             rejectExec()
             return
           }
           const stream = acceptExec()
           if (info.command === 'fixture-wait') return
+          if (info.command === 'fixture-large') stream.write(Buffer.alloc(384 * 1024, 'A'))
           stream.write(marker + '\n')
           if (info.command === 'fixture-fail') stream.stderr.write('fixture diagnostic\n')
           stream.exit(info.command === 'fixture-fail' ? 23 : info.command === 'fixture-signal' ? 'TERM' : 0)

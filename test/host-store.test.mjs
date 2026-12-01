@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { DatabaseSync } from 'node:sqlite'
 import { HostStore } from '../plugins/codex-ssh-tunnel/core/host-store.mjs'
 
 const fingerprint = (seed) => 'SHA256:' + createHash('sha256').update(seed).digest('base64').replace(/=$/, '')
@@ -70,6 +71,31 @@ test('project grants and pinned host identity survive restart with secrets separ
     code: 'FINGERPRINT_CHALLENGE_UNAVAILABLE',
   })
   assert.equal(store.listHosts(projectA)[0].trusted, false)
+})
+
+test('schema v1 migration preserves a saved host, trust and project grant', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'codex-ssh-migration-'))
+  const path = join(dir, 'hosts.sqlite')
+  let store = new HostStore(path)
+  t.after(async () => {
+    store.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  const hostId = store.saveHost({
+    name: 'Preserved fixture', host: '127.0.0.1', username: 'test', identityFile: join(dir, 'key'),
+  })
+  store.grant(dir, hostId)
+  const pending = store.observeFingerprint(store.connection(dir, hostId), knownKey)
+  store.confirmFingerprint(pending.challengeId, knownKey)
+  store.close()
+  const old = new DatabaseSync(path)
+  old.exec('DROP TABLE settings; PRAGMA user_version = 1')
+  old.close()
+  store = new HostStore(path)
+  assert.equal(store.listHosts(dir)[0].trusted, true)
+  assert.equal(store.connection(dir, hostId).fingerprint, knownKey)
+  store.setCodexExecutable(join(dir, 'codex-fixture.exe'))
+  assert.equal(store.getCodexExecutable(), join(dir, 'codex-fixture.exe'))
 })
 
 test('revocation invalidates prior tokens and challenges across open store connections', async (t) => {

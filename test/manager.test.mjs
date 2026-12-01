@@ -72,7 +72,7 @@ test('private manager stdio authorizes only the selected project and never retur
   assert.equal(a.hosts[0].trusted, true)
   assert.equal(a.hosts[0].hasSecret, undefined)
   assert.equal(a.hosts[0].identityFile, undefined)
-  assert.deepEqual(await fromProject(projectB), { status: 'OK', hosts: [] })
+  assert.deepEqual(await fromProject(projectB), { status: 'OK', hosts: [], projectName: 'B' })
   const store = new HostStore(dbPath, { readOnly: true })
   try {
     const credentials = store.connection(projectA, hostId)
@@ -81,5 +81,5 @@ test('private manager stdio authorizes only the selected project and never retur
     store.close()
   }
   assert.equal((await invoke('revokeHost', { hostId, projectRoot: projectA })).result.revoked, true)
-  assert.deepEqual(await fromProject(projectA), { status: 'OK', hosts: [] })
+  assert.deepEqual(await fromProject(projectA), { status: 'OK', hosts: [], projectName: 'A' })
 })

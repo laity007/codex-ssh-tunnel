@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$NodeExecutable, [string]$CodexExecutable)
+param([string]$NodeExecutable, [string]$CodexExecutable, [ValidateSet('auto','en','zh')][string]$Language = 'auto')
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, System.Windows.Forms
@@ -13,11 +13,29 @@ if (-not $CodexExecutable) {
 $NodeExecutable = (Resolve-Path -LiteralPath $NodeExecutable).Path
 if ($CodexExecutable) { $CodexExecutable = (Resolve-Path -LiteralPath $CodexExecutable).Path }
 $backend = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\core\manager-stdio.mjs')).Path
-$window = [Windows.Markup.XamlReader]::Parse((Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'manager.xaml')))
+$translations = @{}
+$markup = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'manager.xaml')
+if ($Language -eq 'zh' -or ($Language -eq 'auto' -and [Globalization.CultureInfo]::CurrentUICulture.Name -like 'zh*')) {
+    $locale = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot 'zh-CN.json') | ConvertFrom-Json
+    foreach ($entry in $locale.PSObject.Properties) {
+        $translations[$entry.Name] = [string]$entry.Value
+        $before = [Security.SecurityElement]::Escape($entry.Name)
+        $after = [Security.SecurityElement]::Escape([string]$entry.Value)
+        foreach ($attribute in 'Content','Text','AutomationProperties.Name') {
+            $markup = $markup.Replace(('{0}="{1}"' -f $attribute,$before), ('{0}="{1}"' -f $attribute,$after))
+        }
+    }
+}
+function Translate-Ui([string]$text) {
+    if ($translations.ContainsKey($text)) { return $translations[$text] }
+    return $text
+}
+$window = [Windows.Markup.XamlReader]::Parse($markup)
 $ui = @{}
 foreach ($name in 'HostList','NewHost','DeleteHost','HostName','Address','Port','Username','Auth','KeyFile',
     'BrowseKey','Secret','ClearSecret','Pinned','SaveHost','ChooseProject','ProjectRoot','GrantHost','CheckHost',
-    'RevokeHost','GrantList','PendingList','ConfirmFingerprint','DeclineFingerprint','Refresh','Status') {
+    'RevokeHost','GrantList','PendingList','ConfirmFingerprint','DeclineFingerprint','Refresh','Status',
+    'BrowseOpenSsh','OpenSshPreview','OpenSshEntries','OpenSshWarnings','ApplyOpenSsh') {
     $ui[$name] = $window.FindName($name)
 }
 
@@ -71,11 +89,11 @@ function Invoke-ManagerAction([scriptblock]$action) {
     } catch {
         $code = $_.Exception.Message
         $ui.Status.Text = if ($messages.ContainsKey($code)) {
-            $messages[$code]
+            Translate-Ui $messages[$code]
         } elseif ($code -cmatch '^[A-Z][A-Z0-9_]{3,60}$') {
-            "Action failed ($code)."
+            (Translate-Ui 'Action failed ({0}).') -f $code
         } else {
-            'Action failed. Check the entered fields and make sure the manager is running.'
+            Translate-Ui 'Action failed. Check the entered fields and make sure the manager is running.'
         }
     }
 }
@@ -115,13 +133,57 @@ $ui.Auth.Add_SelectionChanged({
     $ui.BrowseKey.IsEnabled = $keyMode
 })
 $ui.NewHost.Add_Click({ $ui.HostList.SelectedIndex = -1; Show-SelectedHost; $null = $ui.HostName.Focus() })
+$ui.BrowseOpenSsh.Add_Click({
+    Invoke-ManagerAction {
+        $picker = [Microsoft.Win32.OpenFileDialog]::new()
+        $picker.CheckFileExists = $true
+        $picker.Title = Translate-Ui 'Select an OpenSSH configuration'
+        if ($picker.ShowDialog($window) -ne $true) { return }
+        $preview = Send-ManagementRequest 'inspectOpenSsh' @{ path = $picker.FileName }
+        $ui.OpenSshEntries.ItemsSource = @($preview.entries)
+        $ui.OpenSshEntries.SelectedIndex = if ($preview.entries.Count) { 0 } else { -1 }
+        $ui.OpenSshPreview.Visibility = 'Visible'
+        $ui.Status.Text = Translate-Ui 'Review the selected host before saving it.'
+    }
+})
+$ui.OpenSshEntries.Add_SelectionChanged({
+    $entry = $ui.OpenSshEntries.SelectedItem
+    $ui.ApplyOpenSsh.IsEnabled = [bool]$entry
+    $warnings = @($entry.warnings | ForEach-Object {
+        if ($_.line) { "$($_.code) (line $($_.line))" } else { $_.code }
+    })
+    $ui.OpenSshWarnings.Text = if ($warnings.Count) {
+        (Translate-Ui 'Check directives that are not applied: ') + ($warnings -join ', ')
+    } elseif ($entry) { "$($entry.username)@$($entry.host):$($entry.port)" }
+    else { Translate-Ui 'No literal host aliases were found.' }
+})
+$ui.ApplyOpenSsh.Add_Click({
+    Invoke-ManagerAction {
+        $entry = $ui.OpenSshEntries.SelectedItem
+        if (-not $entry) { return }
+        if ($entry.warnings.Count) {
+            $choice = [Windows.MessageBox]::Show($window,
+                (Translate-Ui 'The import does not apply these directives. Confirm the direct endpoint and the identity file before using the settings.'),
+                (Translate-Ui 'Review OpenSSH import'), 'YesNo', 'Warning', 'No')
+            if ($choice -ne 'Yes') { return }
+        }
+        $ui.HostList.SelectedIndex = -1
+        Show-SelectedHost
+        $ui.HostName.Text = $entry.alias
+        $ui.Address.Text = $entry.host
+        $ui.Username.Text = $entry.username
+        $ui.Port.Text = [string]$entry.port
+        $ui.KeyFile.Text = $entry.identityFile
+        $ui.Status.Text = Translate-Ui 'Settings copied. Review the endpoint and save the host.'
+    }
+})
 $ui.SaveHost.Add_Click({
     Invoke-ManagerAction {
         $port = 0
         if (-not [int]::TryParse($ui.Port.Text, [ref]$port)) { throw 'INVALID_HOST' }
         $parameters = @{
             name = $ui.HostName.Text; host = $ui.Address.Text; port = $port; username = $ui.Username.Text
-            authMethod = [string]$ui.Auth.SelectedItem.Content; identityFile = $ui.KeyFile.Text
+            authMethod = [string]$ui.Auth.SelectedItem.Tag; identityFile = $ui.KeyFile.Text
             removeSecret = [bool]$ui.ClearSecret.IsChecked
         }
         if ($ui.HostList.SelectedItem) { $parameters.id = $ui.HostList.SelectedItem.id }
@@ -133,18 +195,18 @@ $ui.SaveHost.Add_Click({
             $parameters.Remove('secret')
         }
         Refresh-Manager $saved.id
-        $ui.Status.Text = 'Host saved.'
+        $ui.Status.Text = Translate-Ui 'Host saved.'
     }
 })
 $ui.DeleteHost.Add_Click({
     Invoke-ManagerAction {
         $hostEntry = $ui.HostList.SelectedItem
-        $choice = [Windows.MessageBox]::Show($window, "Delete '$($hostEntry.name)' and its project grants?",
-            'Delete host', 'YesNo', 'Warning', 'No')
+        $detail = (Translate-Ui "Delete '{0}' and its project grants?") -f $hostEntry.name
+        $choice = [Windows.MessageBox]::Show($window, $detail, (Translate-Ui 'Delete host'), 'YesNo', 'Warning', 'No')
         if ($choice -ne 'Yes') { return }
         $null = Send-ManagementRequest 'deleteHost' @{ hostId = $hostEntry.id }
         Refresh-Manager
-        $ui.Status.Text = 'Host deleted.'
+        $ui.Status.Text = Translate-Ui 'Host deleted.'
     }
 })
 $ui.BrowseKey.Add_Click({
@@ -165,17 +227,17 @@ $ui.GrantHost.Add_Click({
         $grant = Send-ManagementRequest 'grantHost' @{ hostId = $id; projectRoot = $ui.ProjectRoot.Text }
         $ui.ProjectRoot.Text = $grant.projectRoot
         Refresh-Manager $id
-        $ui.Status.Text = 'Project access granted.'
+        $ui.Status.Text = Translate-Ui 'Project access granted.'
     }
 })
 $ui.RevokeHost.Add_Click({
     Invoke-ManagerAction {
         $id = $ui.HostList.SelectedItem.id
         $root = $ui.GrantList.SelectedItem
-        if (-not $root) { $ui.Status.Text = 'Select a saved project grant.'; return }
+        if (-not $root) { $ui.Status.Text = Translate-Ui 'Select a saved project grant.'; return }
         $null = Send-ManagementRequest 'revokeHost' @{ hostId = $id; projectRoot = [string]$root }
         Refresh-Manager $id
-        $ui.Status.Text = 'Project access revoked.'
+        $ui.Status.Text = Translate-Ui 'Project access revoked.'
     }
 })
 $ui.CheckHost.Add_Click({
@@ -183,7 +245,7 @@ $ui.CheckHost.Add_Click({
         $id = $ui.HostList.SelectedItem.id
         try {
             $null = Send-ManagementRequest 'checkHost' @{ hostId = $id; projectRoot = $ui.ProjectRoot.Text }
-            $ui.Status.Text = 'SSH authentication succeeded.'
+            $ui.Status.Text = Translate-Ui 'SSH authentication succeeded.'
         } finally {
             Refresh-Manager $id
         }
@@ -192,25 +254,26 @@ $ui.CheckHost.Add_Click({
 $ui.ConfirmFingerprint.Add_Click({
     Invoke-ManagerAction {
         $pending = $ui.PendingList.SelectedItem
-        if (-not $pending) { $ui.Status.Text = 'Select a pending fingerprint.'; return }
-        $details = "Host: $($pending.host):$($pending.port)`nProject: $($pending.projectRoot)`nNew: $($pending.fingerprint)"
-        if ($pending.previousFingerprint) { $details += "`nPrevious: $($pending.previousFingerprint)" }
-        $details += "`n`nConfirm after comparing the new fingerprint with a trusted source."
-        if ([Windows.MessageBox]::Show($window, $details, 'Verify host identity', 'YesNo', 'Warning', 'No') -ne 'Yes') {
+        if (-not $pending) { $ui.Status.Text = Translate-Ui 'Select a pending fingerprint.'; return }
+        $details = "{0}: {1}:{2}`n{3}: {4}`n{5}: {6}" -f (Translate-Ui 'Host'), $pending.host, $pending.port,
+            (Translate-Ui 'Project'), $pending.projectRoot, (Translate-Ui 'New'), $pending.fingerprint
+        if ($pending.previousFingerprint) { $details += "`n{0}: {1}" -f (Translate-Ui 'Previous'), $pending.previousFingerprint }
+        $details += "`n`n" + (Translate-Ui 'Confirm after comparing the new fingerprint with a trusted source.')
+        if ([Windows.MessageBox]::Show($window, $details, (Translate-Ui 'Verify host identity'), 'YesNo', 'Warning', 'No') -ne 'Yes') {
             return
         }
         $null = Send-ManagementRequest 'confirmFingerprint' @{ id = $pending.id; fingerprint = $pending.fingerprint }
         Refresh-Manager $ui.HostList.SelectedItem.id
-        $ui.Status.Text = 'Host key trusted. Test the SSH connection again.'
+        $ui.Status.Text = Translate-Ui 'Host key trusted. Test the SSH connection again.'
     }
 })
 $ui.DeclineFingerprint.Add_Click({
     Invoke-ManagerAction {
         $pending = $ui.PendingList.SelectedItem
-        if (-not $pending) { $ui.Status.Text = 'Select a pending fingerprint.'; return }
+        if (-not $pending) { $ui.Status.Text = Translate-Ui 'Select a pending fingerprint.'; return }
         $null = Send-ManagementRequest 'declineFingerprint' @{ id = $pending.id }
         Refresh-Manager $ui.HostList.SelectedItem.id
-        $ui.Status.Text = 'Host key declined.'
+        $ui.Status.Text = Translate-Ui 'Host key declined.'
     }
 })
 $ui.Refresh.Add_Click({ Invoke-ManagerAction { Refresh-Manager $ui.HostList.SelectedItem.id } })

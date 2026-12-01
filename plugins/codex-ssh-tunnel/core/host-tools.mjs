@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { hostThreadId, readHostCwd } from './codex-context.mjs'
 import { HostStore } from './host-store.mjs'
 import { canonicalDirectory, storageDirectory } from './local-storage.mjs'
@@ -23,7 +23,7 @@ export async function listProjectHosts(meta, {
       return { status: 'HOST_PROJECT_UNAVAILABLE', hosts: [] }
     }
     const hosts = store.listHosts(root)
-    return { status: 'OK', hosts }
+    return { status: 'OK', hosts, projectName: basename(root) || root }
   } finally {
     store.close()
   }

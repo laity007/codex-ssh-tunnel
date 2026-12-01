@@ -5,6 +5,7 @@ import { runSshExec } from './ssh-exec.mjs'
 import { TerminalOutput } from './terminal-output.mjs'
 
 const maxSessions = 32
+const idleSessionMs = 15 * 60 * 1000
 const reconnectDelays = [250, 1000, 2500]
 const defaultSize = { cols: 80, rows: 24, width: 0, height: 0 }
 
@@ -39,7 +40,10 @@ export class SessionRegistry {
       this.revalidate()
       const existing = [...this.#records.values()].find((record) => record.lease.token === lease.token &&
         record.lease.version === lease.version && record.state === 'connected')
-      if (existing) return { ...describe(existing), reused: true }
+      if (existing) {
+        existing.lastUsedAt = Date.now()
+        return { ...describe(existing), reused: true }
+      }
       if (mode === 'existing') throw new SshConnectionError('SSH_SESSION_NOT_FOUND')
       const pending = this.#pendingReuse.get(lease.token)
       if (pending) {
@@ -54,6 +58,7 @@ export class SessionRegistry {
       id: randomUUID(),
       lease: { id: lease.id, projectRoot, token: lease.token, version: lease.version },
       createdAt: Date.now(),
+      lastUsedAt: Date.now(),
       state: 'connecting',
       controller: new AbortController(),
       generation: 0,
@@ -109,7 +114,7 @@ export class SessionRegistry {
     active.addEventListener('abort', abort, { once: true })
     try {
       recheck()
-      const result = await execute(sftp, active, recheck)
+      const result = await execute(sftp, active, recheck, record.lease.id)
       recheck()
       return result
     } finally {
@@ -159,8 +164,12 @@ export class SessionRegistry {
     return { cols, rows, width, height }
   }
 
-  revalidate() {
+  revalidate(now = Date.now()) {
     for (const record of this.#records.values()) {
+      if (now - record.lastUsedAt >= idleSessionMs) {
+        this.#remove(record, new SshConnectionError('SSH_SESSION_IDLE'))
+        continue
+      }
       try {
         this.#assertAuthorized(record)
       } catch {
@@ -179,6 +188,7 @@ export class SessionRegistry {
     const record = this.#records.get(sessionId)
     if (!record || record.lease.projectRoot !== projectRoot) throw new SshConnectionError('SSH_SESSION_NOT_FOUND')
     this.#assertAuthorized(record)
+    record.lastUsedAt = Date.now()
     return record
   }
 

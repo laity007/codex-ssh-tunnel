@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { generateKeyPairSync } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -87,4 +88,36 @@ test('a damaged protected credential is rejected before opening an SSH connectio
   })
   assert.equal(fixture.authenticationAttempts, 0)
   assert.deepEqual(store.pendingFingerprints(), [])
+})
+
+test('a password-protected private key authenticates using a DPAPI passphrase', {
+  skip: process.platform !== 'win32', timeout: 15000,
+}, async (t) => {
+  const scratch = await mkdtemp(join(tmpdir(), 'codex-ssh-encrypted-key-'))
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const fixture = await startLoopbackSsh({ privateKey: privateKey.export({ format: 'pem', type: 'pkcs1' }) })
+  const secret = 'key-passphrase-fixture'
+  const identityFile = join(scratch, 'encrypted key.pem')
+  await writeFile(identityFile, privateKey.export({ format: 'pem', type: 'pkcs1', cipher: 'aes-256-cbc', passphrase: secret }))
+  const store = new HostStore(':memory:')
+  t.after(async () => {
+    store.close()
+    await fixture.close()
+    await rm(scratch, { recursive: true, force: true })
+  })
+  const secrets = new WindowsSecrets()
+  const host = {
+    name: 'Encrypted fixture', host: fixture.host, port: fixture.port, username: fixture.username, identityFile,
+  }
+  const id = store.saveHost(host, await secrets.seal(secret))
+  store.grant(scratch, id)
+  const connect = () => openAuthorizedConnection({ store, secrets, lease: store.connection(scratch, id) })
+  await assert.rejects(connect, { code: 'HOST_KEY_UNCONFIRMED' })
+  const pending = store.pendingFingerprints()[0]
+  store.confirmFingerprint(pending.id, pending.fingerprint)
+  const client = await connect()
+  client.destroy()
+  assert.ok(fixture.authenticationAttempts > 0)
+  store.saveHost({ ...host, id }, await secrets.seal('incorrect-passphrase-fixture'))
+  await assert.rejects(connect, { code: 'SSH_CREDENTIAL_INVALID' })
 })

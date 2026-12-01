@@ -9,6 +9,12 @@ import { sftpTools } from './sftp-tools.mjs'
 const sftpMethods = new Set(sftpTools.map(({ name }) => name))
 export function createBrokerOperations({ store, sessions, lookup = readHostCwd }) {
   const transfers = new FileTransfers()
+  const destinations = new Set()
+  const claimDestination = (key) => {
+    if (destinations.has(key)) throw new ProjectFileError('SFTP_TARGET_BUSY')
+    destinations.add(key)
+    return () => destinations.delete(key)
+  }
   return async ({ method, threadId, args }, signal) => {
     const id = hostThreadId({ threadId })
     if (!id) throw new BrokerError('HOST_THREAD_MISSING')
@@ -27,12 +33,14 @@ export function createBrokerOperations({ store, sessions, lookup = readHostCwd }
     const runSftp = (name, callSignal, progress) => {
       const deadline = new AbortController()
       const timeout = setTimeout(() => deadline.abort(new ProjectFileError('SFTP_TIMEOUT')), 120000)
-      return sessions.useSftp(root, args.sessionId, async (sftp, active, recheck) => {
+      return sessions.useSftp(root, args.sessionId, async (sftp, active, recheck, hostId) => {
         const authorize = async () => {
           await verifyProject()
           recheck()
         }
-        const result = await performSftp(name, args, { sftp, root, signal: active, recheck: authorize, progress })
+        const result = await performSftp(name, args, {
+          sftp, root, signal: active, recheck: authorize, progress, hostId, claimDestination,
+        })
         await authorize()
         return result
       },

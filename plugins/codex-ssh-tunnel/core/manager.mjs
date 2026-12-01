@@ -1,6 +1,7 @@
 import { HostStoreError } from './host-store.mjs'
 import { canonicalDirectory } from './local-storage.mjs'
 import { openAuthorizedConnection } from './ssh-connection.mjs'
+import { inspectOpenSshFile } from './openssh-config.mjs'
 
 export function createManager({ store, secrets }) {
   return async function dispatch(method, params) {
@@ -10,6 +11,8 @@ export function createManager({ store, secrets }) {
           hosts: store.listManagedHosts().map((host) => ({ ...host, grants: store.listGrants(host.id) })),
           pendingFingerprints: store.pendingFingerprints(),
         }
+      case 'inspectOpenSsh':
+        return await inspectOpenSshFile(params.path)
       case 'saveHost': {
         const { secret, removeSecret, ...input } = params
         if (secret !== undefined && typeof secret !== 'string' || secret && removeSecret) {

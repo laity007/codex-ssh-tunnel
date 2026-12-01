@@ -22,23 +22,27 @@ test('native Windows manager events save, grant, test, decline and revoke a fixt
     await rm(scratch, { recursive: true, force: true })
   })
   const keyPath = join(scratch, 'fixture.pem')
+  const configPath = join(scratch, 'config')
   const scriptPath = join(scratch, 'manager-smoke.ps1')
   const source = await readFile(new URL('manager/manager.ps1', packageRoot), 'utf8')
   const xaml = await readFile(new URL('manager/manager.xaml', packageRoot))
+  const locale = await readFile(new URL('manager/zh-CN.json', packageRoot))
   const exercise = `
     function Click-Control($control) {
         $control.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
     }
     function Check-Status([string]$expected) {
-        if ($ui.Status.Text -ne $expected) {
+        if ($ui.Status.Text -ne (Translate-Ui $expected)) {
             throw "Expected '$expected', got '$($ui.Status.Text)'"
         }
     }
-    $ui.HostName.Text = 'Fixture SSH host'
-    $ui.Address.Text = '127.0.0.1'
-    $ui.Port.Text = $env:CODEX_SSH_WPF_PORT
-    $ui.Username.Text = 'fixture'
-    $ui.KeyFile.Text = $env:CODEX_SSH_WPF_KEY
+    if ($ui.SaveHost.Content -eq 'Save host') { throw 'Chinese manager labels are missing' }
+    $preview = Send-ManagementRequest 'inspectOpenSsh' @{ path = $env:CODEX_SSH_WPF_CONFIG }
+    $ui.OpenSshEntries.ItemsSource = @($preview.entries)
+    $ui.OpenSshEntries.SelectedIndex = 0
+    Click-Control $ui.ApplyOpenSsh
+    Check-Status 'Settings copied. Review the endpoint and save the host.'
+    if ($ui.HostList.Items.Count -ne 0) { throw 'Preview saved a host before confirmation' }
     Click-Control $ui.SaveHost
     Check-Status 'Host saved.'
     if ($ui.HostList.Items.Count -ne 1) { throw 'Host list is out of sync' }
@@ -63,18 +67,18 @@ test('native Windows manager events save, grant, test, decline and revoke a fixt
     .replace('$null = $window.ShowDialog()', exercise)
   await Promise.all([
     writeFile(scriptPath, smokeSource), writeFile(join(scratch, 'manager.xaml'), xaml),
-    writeFile(keyPath, privateKey),
+    writeFile(join(scratch, 'zh-CN.json'), locale), writeFile(keyPath, privateKey),
+    writeFile(configPath, `Host test-fixture\nHostName 127.0.0.1\nPort ${fixture.port}\nUser fixture\nIdentityFile "${keyPath}"\n`),
   ])
   const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   const { stdout } = await run(powershell, [
-    '-NoProfile', '-NonInteractive', '-STA', '-File', scriptPath, '-NodeExecutable', process.execPath,
+    '-NoProfile', '-NonInteractive', '-STA', '-File', scriptPath, '-NodeExecutable', process.execPath, '-Language', 'zh',
   ], {
     env: {
       ...process.env,
       USERPROFILE: scratch,
       CODEX_SSH_WPF_BACKEND: fileURLToPath(new URL('core/manager-stdio.mjs', packageRoot)),
-      CODEX_SSH_WPF_PORT: String(fixture.port),
-      CODEX_SSH_WPF_KEY: keyPath,
+      CODEX_SSH_WPF_CONFIG: configPath,
     },
     timeout: 15000,
     windowsHide: true,
