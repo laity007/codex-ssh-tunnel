@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { isAbsolute, join } from 'node:path'
 
 const limit = 128 * 1024
+const protectionTimeout = 18000
 
 export class WindowsSecretError extends Error {
   constructor(code, diagnostic) {
@@ -52,14 +53,15 @@ async function protect(method, bytes, code) {
     `
     const command = Buffer.from(script, 'utf16le').toString('base64')
     return await new Promise((resolve, reject) => {
-      const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', command], {
+      const child = spawn(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', command], {
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       })
       const timeout = setTimeout(() => {
+        const diagnostic = child.exitCode === null ? 'WINDOWS_SECRET_TIMEOUT' : 'WINDOWS_SECRET_STREAM_TIMEOUT'
         child.kill()
-        reject(new WindowsSecretError(code, 'WINDOWS_SECRET_TIMEOUT'))
-      }, 8000)
+        reject(new WindowsSecretError(code, diagnostic))
+      }, protectionTimeout)
       let result = ''
       let failure = ''
       child.stdout.setEncoding('utf8')

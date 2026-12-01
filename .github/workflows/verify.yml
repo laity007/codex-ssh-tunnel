@@ -44,7 +44,7 @@ jobs:
           $expanded = Join-Path $env:RUNNER_TEMP 'codex-ssh-tunnel-package'
           Expand-Archive -LiteralPath $archive -DestinationPath $expanded
           $env:CODEX_SSH_TUNNEL_TEST_MARKETPLACE = $expanded
-          npm test
+          node --test --test-concurrency=1 test/*.test.mjs
 
   linux-openssh:
     runs-on: ubuntu-24.04

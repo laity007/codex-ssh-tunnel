@@ -27,6 +27,7 @@
     'The SSH connection closed before it was ready.': 'SSH 连接在建立前已关闭。',
     'SSH authentication failed. Check the username and credential in the local SSH manager.': 'SSH 认证失败。请在本机 SSH 管理器中核对用户名与凭据。',
     'The SSH private key file could not be read. Check its path in the local SSH manager.': '无法读取 SSH 私钥文件。请在本机 SSH 管理器中核对文件路径。',
+    'Windows could not unlock the local SSH data. Try again in the account that saved it.': 'Windows 无法解锁本机 SSH 数据。请在保存该数据的 Windows 账户中重试。',
     'The session has closed or access changed.': '会话已关闭或访问权限已变更。',
     'The remote shell exited. Open another session to start a shell.': '远端 shell 已退出，请建立新会话。',
     'The local SSH service did not start. Check the plugin installation.': '本机 SSH 服务启动失败，请检查插件安装。',

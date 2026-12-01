@@ -1,6 +1,6 @@
 # Windows release candidate
 
-The local candidate is **1.0.0-rc.6**. See the [Windows user guide](windows-user-guide.md) for installation, host setup, recovery, upgrade and uninstall. The Windows ZIP contains its dependency inventory, license files, upstream attribution and three local setup scripts.
+The local candidate is **1.0.0-rc.7**. See the [Windows user guide](windows-user-guide.md) for installation, host setup, recovery, upgrade and uninstall. The Windows ZIP contains its dependency inventory, license files, upstream attribution and three local setup scripts.
 
 ## Build and verify
 
@@ -14,7 +14,7 @@ Run `npm test` to verify from source. To verify a specific archive, extract it, 
 The archived Windows candidate has SHA-256:
 
 ```text
-10753089f759b3ffaa90494a012808c11f132e51c8e7117c9f9fe244e5b56e88
+af9bd3a8cca0d5c7a825c1d344d978f6a073030b86ed5173f74b64b1785882fb
 ```
 
 ## Release checks
@@ -23,7 +23,7 @@ The archived Windows candidate has SHA-256:
 |---|---|
 | Windows 10 19045, Node.js 24.22.3, Codex CLI 0.171.0-alpha.13.2 | 20 tests pass using the expanded candidate. The actual installer and uninstaller run in the isolated user configuration. The test verifies SSH, SFTP, authorization, project switching, shared PTY, host and service restarts and preserved authorization data after uninstall. |
 | Archive contents | Marketplace, plugin and MCP manifests verified. Seven locked runtime dependencies and their license files retained. Optional CPU detection and vendored test fixtures excluded. Archive checks reject database, credential and private-key file names. The dependency audit reported zero known findings at build time. |
-| Real Codex Desktop 26.1120.6357.0 | M0 verified the sidebar and project isolation. rc.4 loaded the authorized SSH fixture in a saved Desktop chat. After the stopped fixture was restarted, the broker showed a connected SSH session and terminal echo. The operator confirmed the chat model read the same terminal marker and the uploaded Chinese-named test file appeared in the remote pane. rc.6 adds a specific message for connection refusal, verified in a browser sandbox. Native IME composition, a native file round trip with matching hashes and the full clean-profile Desktop flow remain open. |
+| Real Codex Desktop 26.1120.6357.0 | M0 verified the sidebar and project isolation. rc.4 established an SSH session in a saved Desktop chat after the fixture was restarted. The operator confirmed that the chat model read the same terminal marker and the native upload appeared in the remote pane. Native Windows IME composed `输入法验收`, which the broker received with the Enter byte. The fixture echoed a bare carriage return. The fixture now uses CRLF for Enter, and the protocol regression checks both raw PTY input and the resulting echo. A separate test file uploaded through the same project broker and downloaded in the native Files pane matched the original SHA-256. Full clean-profile Desktop installation and removal remain an independent check. |
 | Server compatibility | Authenticated SSH and SFTP loopback exercised using ssh2. The independent OpenSSH job passed against a loopback OpenSSH server with temporary keys. [CI run](https://github.com/laity007/codex-ssh-tunnel/actions/runs/46648430320) |
 | Public release | Candidate is available locally. The stable version and public release are held until applicable acceptance evidence is complete. |
 

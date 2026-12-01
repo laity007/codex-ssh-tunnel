@@ -17,6 +17,7 @@
     SSH_CONNECTION_CLOSED: 'The SSH connection closed before it was ready.',
     SSH_AUTHENTICATION_FAILED: 'SSH authentication failed. Check the username and credential in the local SSH manager.',
     SSH_IDENTITY_FILE_UNAVAILABLE: 'The SSH private key file could not be read. Check its path in the local SSH manager.',
+    SECRET_UNAVAILABLE: 'Windows could not unlock the local SSH data. Try again in the account that saved it.',
     SSH_SESSION_NOT_FOUND: 'The session has closed or access changed.',
     SSH_TERMINAL_EXITED: 'The remote shell exited. Open another session to start a shell.',
     BROKER_STARTUP_FAILED: 'The local SSH service did not start. Check the plugin installation.',
@@ -45,7 +46,7 @@
     pending.get(data.id)?.(data)
   })
 
-  function request(method, params, timeout = 20000) {
+  function request(method, params, timeout = 45000) {
     const id = ++rpcId
     return new Promise((resolve, reject) => {
       const finish = (response) => {

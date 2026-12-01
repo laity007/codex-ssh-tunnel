@@ -67,12 +67,15 @@ test('SSH registry shares one PTY, preserves input and rejects old authorization
     return read.text.includes('共享终端') && read
   })
   const input = '  研究数据\r\u0003'
+  const expectedEcho = '  研究数据\r\n\u0003'
   assert.equal((await sessions.send(projectA, { sessionId, input })).acceptedBytes, Buffer.byteLength(input))
   const echo = await until(async () => {
     const read = await sessions.read(projectA, { sessionId, cursor: greeting.cursor, generation: greeting.generation })
-    return read.text.includes(input) && read
+    return read.text.includes(expectedEcho) && read
   })
-  assert.equal(echo.text, input)
+  assert.equal(echo.text, expectedEcho)
+  const inputEvents = fixture.terminalEvents.filter(({ event }) => event === 'input')
+  assert.deepEqual(Buffer.concat(inputEvents.map(({ input: bytes }) => bytes)), Buffer.from(input))
   assert.equal((await sessions.read(projectA, { sessionId, cursor: echo.cursor })).text, '')
   assert.equal(fixture.terminalEvents.filter(({ event }) => event === 'pty').length, 1)
   const resize = fixture.terminalEvents.find(({ event }) => event === 'resize')

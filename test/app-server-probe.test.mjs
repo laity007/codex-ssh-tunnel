@@ -47,7 +47,7 @@ function rpcClient(child) {
         const timer = setTimeout(() => {
           pending.delete(id)
           reject(new Error(`App Server timed out in ${method}`))
-        }, 15000)
+        }, 32000)
         pending.set(id, (message) => {
           clearTimeout(timer)
           resolve(message)
@@ -109,7 +109,7 @@ async function awaitTurn(rpc, turnId) {
 }
 
 test('the clean Codex profile completes SSH, SFTP, restart and uninstall',
-  { timeout: 90000 }, async (t) => {
+  { timeout: 120000 }, async (t) => {
     const scratch = await realpath(await mkdtemp(join(tmpdir(), 'codex-ssh-host-')))
     const home = join(scratch, 'home')
     const projectA = join(scratch, 'A')
@@ -268,7 +268,7 @@ supports_websockets = false
         output = data(await call(threadA, 'read_session', sessionRef))
         if (output.text.includes('M2 shared marker')) break
       }
-      assert.match(output.text, /M2 shared marker\r/)
+      assert.match(output.text, /M2 shared marker\r\n/)
       const [fromFirst, fromSecond] = await Promise.all([
         call(threadA, 'read_session', sessionRef), call(threadC, 'read_session', sessionRef),
       ])

@@ -52,7 +52,11 @@ export async function startLoopbackSsh({ hostKey = key, port = 0, privateKey, sf
           stream.write(message.subarray(2))
           stream.on('data', (input) => {
             terminalEvents.push({ event: 'input', input: Buffer.from(input) })
-            stream.write(input)
+            // Model the line ending a conventional PTY returns for Enter, without decoding UTF-8 chunks.
+            const echo = input.includes(13)
+              ? Buffer.from(input.toString('latin1').replaceAll('\r', '\r\n'), 'latin1')
+              : input
+            stream.write(echo)
           })
         })
         session.on('exec', (acceptExec, rejectExec, info) => {
