@@ -59,7 +59,7 @@ async function serve(socket, key, handler) {
       channel.write({ type: 'result', result })
     } catch (error) {
       const code = /^[A-Z][A-Z0-9_]{3,60}$/.test(error?.code ?? '') ? error.code : 'BROKER_REQUEST_FAILED'
-      channel.write({ type: 'error', code })
+      channel.write({ type: 'error', code, transfer: transferDetails(error?.transfer) })
     }
     socket.end()
   } catch {
@@ -90,7 +90,9 @@ export async function callBroker(path, key, operation, signal) {
     const reply = await channel.read()
     signal?.throwIfAborted()
     if (reply.type === 'error') {
-      throw new BrokerError(/^[A-Z][A-Z0-9_]{3,60}$/.test(reply.code) ? reply.code : 'BROKER_REQUEST_FAILED')
+      const error = new BrokerError(/^[A-Z][A-Z0-9_]{3,60}$/.test(reply.code) ? reply.code : 'BROKER_REQUEST_FAILED')
+      error.transfer = transferDetails(reply.transfer)
+      throw error
     }
     if (reply.type !== 'result') throw new BrokerError('BROKER_INVALID_RESPONSE')
     return reply.result
@@ -105,6 +107,12 @@ export async function callBroker(path, key, operation, signal) {
 
 function checkKey(key) {
   if (!Buffer.isBuffer(key) || key.length !== 32) throw new BrokerError('BROKER_KEY_UNAVAILABLE')
+}
+
+function transferDetails(value) {
+  if (!value || !Number.isSafeInteger(value.transferredBytes) || value.transferredBytes < 0 ||
+      typeof value.remoteMayContainPartial !== 'boolean') return undefined
+  return { transferredBytes: value.transferredBytes, remoteMayContainPartial: value.remoteMayContainPartial }
 }
 
 function prove(key, peer, client, server) {

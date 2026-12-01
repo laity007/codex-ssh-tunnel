@@ -2,7 +2,7 @@ const string = { type: 'string' }
 const integer = { type: 'integer' }
 const sessionId = { type: 'string', description: 'Session ID returned by create_session or list_sessions.' }
 
-function tool(name, title, description, properties, required, annotations = {}) {
+export function tool(name, title, description, properties, required, annotations = {}) {
   return {
     name, title, description,
     inputSchema: { type: 'object', properties, required, additionalProperties: false },

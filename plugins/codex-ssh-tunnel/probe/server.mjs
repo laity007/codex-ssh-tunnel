@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline'
 import { BrokerClient } from '../core/broker-client.mjs'
 import { hostThreadId } from '../core/codex-context.mjs'
 import { acceptsArguments, sessionTools } from '../core/session-tools.mjs'
+import { filesAppTools, sftpTools } from '../core/sftp-tools.mjs'
 import { demoSessionId, projectContext } from './context.mjs'
 
 const resourceUri = 'ui://codex-ssh-tunnel/m0-workbench'
@@ -59,8 +60,9 @@ const tools = [
     },
   },
 ].filter(({ name }) => probeEnabled || !probeTools.has(name))
-  .map((tool) => ({ ...tool, annotations: { readOnlyHint: true, openWorldHint: false } })).concat(sessionTools)
-const remote = new Set(sessionTools.map(({ name }) => name))
+  .map((tool) => ({ ...tool, annotations: { readOnlyHint: true, openWorldHint: false } }))
+  .concat(sessionTools, sftpTools, filesAppTools)
+const remote = new Set([...sessionTools, ...sftpTools, ...filesAppTools].map(({ name }) => name))
 
 let clientAdvertisesRoots = false
 let terminalHtml
@@ -80,7 +82,7 @@ async function callTool(params, signal) {
     try {
       result = await broker.call({ method: name, threadId, args }, signal)
     } catch (error) {
-      return toolError(signal.aborted ? 'SSH_OPERATION_CANCELLED' : error.code)
+      return toolError(signal.aborted ? 'SSH_OPERATION_CANCELLED' : error.code, error.transfer)
     }
   } else if (name === 'list_hosts') {
     const { listProjectHosts } = await import('../core/host-tools.mjs')
@@ -104,9 +106,10 @@ async function callTool(params, signal) {
   return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] }
 }
 
-function toolError(code) {
+function toolError(code, transfer) {
   const status = /^[A-Z][A-Z0-9_]{3,60}$/.test(code ?? '') ? code : 'SSH_OPERATION_FAILED'
-  return { isError: true, structuredContent: { status }, content: [{ type: 'text', text: status }] }
+  const result = transfer ? { status, ...transfer } : { status }
+  return { isError: true, structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] }
 }
 
 async function dispatch(message, signal) {
@@ -115,7 +118,7 @@ async function dispatch(message, signal) {
     case 'initialize':
       clientAdvertisesRoots = Object.hasOwn(params?.capabilities ?? {}, 'roots')
       return { protocolVersion: '2025-11-25', capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'codex-ssh-tunnel', version: '0.3.1' } }
+        serverInfo: { name: 'codex-ssh-tunnel', version: '0.4.0' } }
     case 'ping':
       return {}
     case 'tools/list':

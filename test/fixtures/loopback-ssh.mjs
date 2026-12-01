@@ -7,7 +7,7 @@ export const newFixtureKey = () => generateKeyPairSync('rsa', { modulusLength: 2
   .export({ format: 'pem', type: 'pkcs1' })
 const key = newFixtureKey()
 
-export async function startLoopbackSsh({ hostKey = key, port = 0, privateKey } = {}) {
+export async function startLoopbackSsh({ hostKey = key, port = 0, privateKey, sftp } = {}) {
   const host = '127.0.0.1'
   const username = 'fixture'
   const password = 'fixture-local-only'
@@ -36,6 +36,7 @@ export async function startLoopbackSsh({ hostKey = key, port = 0, privateKey } =
     client.once('ready', () => {
       client.on('session', (accept) => {
         const session = accept()
+        if (sftp) session.on('sftp', (acceptSftp) => sftp.attach(acceptSftp()))
         session.on('pty', (acceptPty, rejectPty, dimensions) => {
           terminalEvents.push({ event: 'pty', dimensions })
           acceptPty?.()

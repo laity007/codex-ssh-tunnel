@@ -94,6 +94,30 @@ export class SessionRegistry {
     return result
   }
 
+  async useSftp(projectRoot, sessionId, execute, signal) {
+    const record = this.#record(projectRoot, sessionId)
+    const client = this.#activeClient(record)
+    const active = operationSignal(record.controller.signal, signal)
+    const recheck = () => {
+      this.#assertAuthorized(record)
+      active.throwIfAborted()
+      if (record.client !== client) throw new SshConnectionError('SSH_DISCONNECTED')
+    }
+    const sftp = await openSftp(client, active)
+    sftp.on('error', () => {})
+    const abort = () => sftp.end()
+    active.addEventListener('abort', abort, { once: true })
+    try {
+      recheck()
+      const result = await execute(sftp, active, recheck)
+      recheck()
+      return result
+    } finally {
+      active.removeEventListener('abort', abort)
+      sftp.end()
+    }
+  }
+
   async read(projectRoot, { sessionId, cursor = 0, generation, maxBytes = 128 * 1024 }, signal) {
     const record = this.#record(projectRoot, sessionId)
     if (!Number.isSafeInteger(cursor) || cursor < 0 || !Number.isInteger(maxBytes) ||
@@ -288,6 +312,28 @@ function describe(record) {
 
 function operationSignal(lifetime, signal) {
   return signal ? AbortSignal.any([lifetime, signal]) : lifetime
+}
+
+function openSftp(client, signal) {
+  signal.throwIfAborted()
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const abort = () => complete(signal.reason)
+    function complete(error, channel) {
+      if (settled) {
+        channel?.end()
+        return
+      }
+      settled = true
+      signal.removeEventListener('abort', abort)
+      if (error) reject(error)
+      else resolve(channel)
+    }
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      client.sftp((error, channel) => complete(error && new SshConnectionError('SFTP_CHANNEL_FAILED'), channel))
+    } catch { complete(new SshConnectionError('SFTP_CHANNEL_FAILED')) }
+  })
 }
 
 function validDimension(value, min, max) {

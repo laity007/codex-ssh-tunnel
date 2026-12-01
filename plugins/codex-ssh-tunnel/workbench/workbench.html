@@ -28,6 +28,23 @@
   output { display: block; min-height: 24px; padding: 9px 1px 6px; color: var(--quiet); }
   #terminal { background: #10151e; border: 1px solid var(--border); border-radius: 7px;
     box-sizing: border-box; height: clamp(220px, 55vh, 680px); padding: 7px; }
+  [hidden] { display: none !important; }
+  .workspace-tabs, .transfer-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+  [aria-pressed="true"] { border-color: #4592ac; font-weight: 650; }
+  .file-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .file-pane { min-width: 0; border: 1px solid var(--border); border-radius: 7px; padding: 8px; }
+  .file-pane h2 { font-size: 14px; margin: 0 0 6px; }
+  .path-controls { display: flex; align-items: center; gap: 4px; }
+  .file-pane input, dialog input { font: inherit; color: CanvasText; background: Canvas;
+    border: 1px solid var(--border); padding: 5px; border-radius: 5px; }
+  .file-pane input { min-width: 0; flex: 1; }
+  .file-list { min-height: 102px; max-height: 250px; overflow: auto; padding: 4px 0; }
+  .file-list button { display: block; text-align: left; white-space: nowrap; overflow: hidden;
+    width: 100%; text-overflow: ellipsis; margin: 2px 0; }
+  dialog { color: CanvasText; background: Canvas; border: 1px solid var(--border);
+    border-radius: 8px; max-width: min(400px, 90vw); overflow-wrap: anywhere; }
+  dialog::backdrop { background: #0005; }
+  #file-dialog-preview { white-space: pre-wrap; max-height: 40vh; overflow: auto; }
   @media (max-width: 370px) { main { padding: 10px; } }
 </style>
 <main>
@@ -42,7 +59,46 @@
     <button id="close" type="button" disabled>Close session</button>
   </div>
   <output id="status" aria-live="polite">Connecting to Codex…</output>
+  <nav class="workspace-tabs" aria-label="Workspace views">
+    <button id="show-terminal" type="button" aria-pressed="true">Terminal</button>
+    <button id="show-files" type="button" aria-pressed="false" disabled>Files</button>
+  </nav>
   <section id="terminal" aria-label="Shared SSH terminal"></section>
+  <section id="files" aria-label="File transfer" hidden>
+    <div class="file-panes">
+      <article class="file-pane">
+        <h2>Project files</h2>
+        <div class="path-controls"><input id="local-path" aria-label="Project path" value="."><button id="local-go" type="button">Go</button><button id="local-up" type="button" aria-label="Parent project folder">↑</button></div>
+        <div id="local-list" class="file-list"></div>
+        <button id="local-more" type="button" hidden>More</button>
+      </article>
+      <article class="file-pane">
+        <h2>Remote files</h2>
+        <div class="path-controls"><input id="remote-path" aria-label="Remote path" value="."><button id="remote-go" type="button">Go</button><button id="remote-up" type="button" aria-label="Parent remote folder">↑</button></div>
+        <div id="remote-list" class="file-list"></div>
+        <button id="remote-more" type="button" hidden>More</button>
+      </article>
+    </div>
+    <div class="transfer-buttons">
+      <button id="upload-file" type="button" disabled>Upload →</button>
+      <button id="download-file" type="button" disabled>← Download</button>
+      <button id="remote-preview" type="button" disabled>Preview text</button>
+      <button id="remote-new" type="button">New remote folder</button>
+      <button id="remote-rename" type="button" disabled>Rename</button>
+      <button id="remote-delete" type="button" disabled>Delete</button>
+      <button id="cancel-transfer" type="button" disabled>Cancel transfer</button>
+    </div>
+    <output id="files-status" aria-live="polite"></output>
+  </section>
+  <dialog id="file-dialog">
+      <p id="file-dialog-text"></p>
+      <label id="file-dialog-name-label" hidden>Name <input id="file-dialog-name" maxlength="255"></label>
+      <pre id="file-dialog-preview" hidden></pre>
+      <div class="transfer-buttons">
+        <button id="file-dialog-cancel" type="button">Cancel</button>
+        <button id="file-dialog-confirm" type="button">Confirm</button>
+      </div>
+  </dialog>
 </main>
 <!-- WORKBENCH_SCRIPTS -->
 </html>

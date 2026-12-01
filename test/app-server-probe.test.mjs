@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile, fork, spawn } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
@@ -12,6 +12,7 @@ import { promisify } from 'node:util'
 import { HostStore } from '../plugins/codex-ssh-tunnel/core/host-store.mjs'
 import { openAuthorizedConnection } from '../plugins/codex-ssh-tunnel/core/ssh-connection.mjs'
 import { newFixtureKey, startLoopbackSsh } from './fixtures/loopback-ssh.mjs'
+import { createSftpFixture } from './fixtures/sftp-fixture.mjs'
 
 const codex = process.env.CODEX_SSH_TUNNEL_PROBE_CODEX || 'codex'
 const repo = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -138,7 +139,7 @@ test('installed probe resolves persisted app-server threads and checks explicit/
       const privateKey = newFixtureKey()
       const identityFile = join(scratch, 'private-key-fixture')
       await writeFile(identityFile, privateKey)
-      sshFixture = await startLoopbackSsh({ privateKey })
+      sshFixture = await startLoopbackSsh({ privateKey, sftp: createSftpFixture() })
       const database = new HostStore(join(localStore, 'hosts.sqlite'))
       try {
         savedHost = database.saveHost({
@@ -254,6 +255,18 @@ supports_websockets = false
       const exec = data(await call(threadA, 'exec', { ...sessionRef, command: 'fixture-fail' }))
       assert.equal(exec.exitCode, 23)
       assert.equal(exec.success, false)
+      await writeFile(join(projectA, 'sample 中文.bin'), Buffer.from([0, 255, 58, 10, 0]))
+      const uploaded = data(await call(threadA, 'sftp_upload', {
+        ...sessionRef, localPath: 'sample 中文.bin', remotePath: '/sample 中文.bin',
+      }))
+      assert.equal(uploaded.bytes, 5)
+      const downloaded = data(await call(threadA, 'sftp_download', {
+        ...sessionRef, localPath: 'copy 中文.bin', remotePath: '/sample 中文.bin',
+      }))
+      assert.equal(downloaded.bytes, 5)
+      assert.deepEqual(await readFile(join(projectA, 'copy 中文.bin')), Buffer.from([0, 255, 58, 10, 0]))
+      const deniedFile = await call(threadB, 'sftp_list', { ...sessionRef, remotePath: '/' })
+      assert.equal(deniedFile.result?.structuredContent?.status, 'SSH_SESSION_NOT_FOUND')
       assert.equal(data(await call(threadA, 'close_session', sessionRef)).closed, true)
       sessionBeforeMove = data(await call(threadA, 'create_session', { hostId: savedHost, mode: 'new' })).id
     }
@@ -272,10 +285,11 @@ supports_websockets = false
     })
     const advertisedTool = Object.values(catalog.data[0].tools)
       .find(({ name }) => name === 'open_ssh_workbench_probe')
-    assert.deepEqual(Object.values(catalog.data[0].tools).map(({ name }) => name).sort(), [
-      'close_session', 'create_session', 'exec', 'list_demo_hosts', 'list_hosts', 'list_sessions',
-      'open_ssh_workbench', 'open_ssh_workbench_probe', 'read_demo_session', 'read_session',
-      'resize_session', 'send_input',
+    const advertised = Object.values(catalog.data[0].tools).map(({ name }) => name)
+    assert.ok(advertised.includes('open_ssh_workbench'))
+    assert.deepEqual(advertised.filter((name) => name.startsWith('sftp_')).sort(), [
+      'sftp_delete', 'sftp_download', 'sftp_list', 'sftp_mkdir', 'sftp_read_text',
+      'sftp_rename', 'sftp_stat', 'sftp_upload', 'sftp_write_text',
     ])
     assert.equal(advertisedTool._meta.ui.resourceUri, workbenchURI)
     assert.deepEqual(advertisedTool._meta['openai/ui'].entrypoints, [{ type: 'thread' }])

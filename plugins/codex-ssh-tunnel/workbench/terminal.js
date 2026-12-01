@@ -20,6 +20,7 @@
   let inputTail = Promise.resolve()
   let terminal
   let fit
+  let filePanel
 
   const send = (message) => window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*')
   const setStatus = (message) => {
@@ -96,6 +97,7 @@
     clearTimeout(pollTimer)
     selected = id ? { id, cursor: 0, generation: undefined } : null
     view.close.disabled = !selected
+    filePanel?.session(selected?.id)
     terminal.reset()
     if (selected) {
       fit.fit()
@@ -182,7 +184,7 @@
   async function initialize() {
     try {
       await request('ui/initialize', {
-        appInfo: { name: 'SSH Workbench', version: '0.3.1' },
+        appInfo: { name: 'SSH Workbench', version: '0.4.0' },
         appCapabilities: {}, protocolVersion: '2026-01-26',
       })
       send({ method: 'ui/notifications/initialized' })
@@ -194,6 +196,7 @@
       fit = new window.FitAddon.FitAddon()
       terminal.loadAddon(fit)
       terminal.open(view.terminal)
+      filePanel = window.createSftpPanel(call, () => { fit.fit(); updateSize() })
       terminal.onData((input) => {
         const current = selected
         if (!current) return

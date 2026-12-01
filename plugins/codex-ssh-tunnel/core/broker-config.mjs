@@ -10,8 +10,8 @@ export function brokerConfiguration(directory = storageDirectory()) {
   return {
     database: join(directory, 'hosts.sqlite'),
     endpoint: process.platform === 'win32'
-      ? '\\\\.\\pipe\\codex-ssh-tunnel-' + suffix
-      : join(directory, 'broker.sock'),
+      ? '\\\\.\\pipe\\codex-ssh-tunnel-v2-' + suffix
+      : join(directory, 'broker-v2.sock'),
   }
 }
 
