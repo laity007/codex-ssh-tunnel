@@ -38,8 +38,11 @@ async function protect(method, bytes, code) {
     const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     const script = `
       $ErrorActionPreference = 'Stop'
+      [Console]::Error.WriteLine('DPAPI_STAGE_START')
       Add-Type -AssemblyName System.Security
+      [Console]::Error.WriteLine('DPAPI_STAGE_ASSEMBLY')
       $bytes = [Convert]::FromBase64String([Console]::In.ReadLine())
+      [Console]::Error.WriteLine('DPAPI_STAGE_INPUT')
       $scope = [System.Security.Cryptography.DataProtectionScope]::CurrentUser
       try {
         $output = [System.Security.Cryptography.ProtectedData]::${method}($bytes, $null, $scope)
@@ -49,6 +52,7 @@ async function protect(method, bytes, code) {
         [Console]::Error.Write('DPAPI_' + $exception.HResult.ToString('X8'))
         exit 23
       }
+      [Console]::Error.WriteLine('DPAPI_STAGE_PROTECTED')
       [Console]::Write([Convert]::ToBase64String($output))
     `
     const command = Buffer.from(script, 'utf16le').toString('base64')
@@ -58,7 +62,8 @@ async function protect(method, bytes, code) {
         windowsHide: true,
       })
       const timeout = setTimeout(() => {
-        const diagnostic = child.exitCode === null ? 'WINDOWS_SECRET_TIMEOUT' : 'WINDOWS_SECRET_STREAM_TIMEOUT'
+        const stage = failure.match(/DPAPI_STAGE_[A-Z]+/g)?.at(-1) ?? 'POWERSHELL_STARTUP'
+        const diagnostic = child.exitCode === null ? 'TIMEOUT_' + stage : 'WINDOWS_SECRET_STREAM_TIMEOUT'
         child.kill()
         reject(new WindowsSecretError(code, diagnostic))
       }, protectionTimeout)
