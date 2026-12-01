@@ -1,6 +1,6 @@
 # M2 共享 SSH 终端
 
-0.3.0 开发版提供 8 项主机、连接、命令和终端工具。Codex 的聊天标签通过 `SSH Workbench` 打开 xterm。同项目的模型与面板可以复用一条 SSH 会话及其远端 PTY。每个项目通过宿主聊天身份独立授权。
+0.3.1 开发版提供 8 项主机、连接、命令和终端工具。Codex 的聊天标签通过 `SSH Workbench` 打开 xterm。同项目的模型与面板可以复用一条 SSH 会话及其远端 PTY。每个项目通过宿主聊天身份独立授权。
 
 ## 从本地构建安装
 
@@ -21,7 +21,7 @@ codex plugin add codex-ssh-tunnel@codex-ssh-tunnel-local
 node scripts/run-desktop-terminal-fixture.mjs "<project-directory>" (Get-Command codex.exe).Source
 ```
 
-在项目聊天的侧栏标签打开 **SSH Workbench**。选择主机并连接，在 xterm 输入一个独立标记。让模型读取同一共享终端并核对标记。模型可用 `exec` 独立执行测试夹具命令 `fixture-fail`，退出码应为 23，且分别给出 stdout 和 stderr。
+在新项目聊天的侧栏标签打开 **SSH Workbench**。选择主机并连接，在 xterm 输入一个独立标记。让模型读取同一共享终端并核对标记。模型可用 `exec` 独立执行测试夹具命令 `fixture-fail`，退出码应为 23，且分别给出 stdout 和 stderr。0.3.1 的普通安装仅注册这个入口。M0 的只读探针入口由兼容性测试单独启用。
 
 ## 会话行为
 
@@ -32,4 +32,4 @@ node scripts/run-desktop-terminal-fixture.mjs "<project-directory>" (Get-Command
 
 ## 验收边界
 
-安装包与隔离 Codex App Server 集成已通过。A 可建立会话、向真实回环 PTY 写入和读回标记，B 无法借用 A 的会话 ID。协议测试覆盖中文分段、空格、回车、Ctrl+C、resize、非零退出、信号、超时、掉线重连和撤权。Windows Desktop 实机 xterm 验收进行中，轨迹与结论将在此处更新。
+安装包与隔离 Codex App Server 集成已通过。A 可建立会话、向真实回环 PTY 写入和读回标记，B 无法借用 A 的会话 ID。协议测试覆盖中文分段、空格、回车、Ctrl+C、resize、非零退出、信号、超时、掉线重连和撤权。Chrome 中通过沙盒 iframe 模拟宿主，已观察到 xterm 初始化、连接、键盘输入经桥接发送及回显。Windows Desktop 实机 xterm 验收进行中。

@@ -182,7 +182,7 @@
   async function initialize() {
     try {
       await request('ui/initialize', {
-        appInfo: { name: 'SSH Workbench', version: '0.3.0' },
+        appInfo: { name: 'SSH Workbench', version: '0.3.1' },
         appCapabilities: {}, protocolVersion: '2026-01-26',
       })
       send({ method: 'ui/notifications/initialized' })

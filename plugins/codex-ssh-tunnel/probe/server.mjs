@@ -13,6 +13,8 @@ const terminalResource = { uri: terminalUri, name: 'SSH Workbench', mimeType }
 const html = await readFile(new URL('./workbench.html', import.meta.url), 'utf8')
 const broker = new BrokerClient()
 const activeRequests = new Map()
+const probeEnabled = process.env.CODEX_SSH_TUNNEL_ENABLE_PROBE === '1'
+const probeTools = new Set(['list_demo_hosts', 'read_demo_session', 'open_ssh_workbench_probe'])
 const emptyInput = { type: 'object', properties: {}, additionalProperties: false }
 const tools = [
   {
@@ -56,7 +58,8 @@ const tools = [
       'openai/ui': { entrypoints: [{ type: 'thread' }] },
     },
   },
-].map((tool) => ({ ...tool, annotations: { readOnlyHint: true, openWorldHint: false } })).concat(sessionTools)
+].filter(({ name }) => probeEnabled || !probeTools.has(name))
+  .map((tool) => ({ ...tool, annotations: { readOnlyHint: true, openWorldHint: false } })).concat(sessionTools)
 const remote = new Set(sessionTools.map(({ name }) => name))
 
 let clientAdvertisesRoots = false
@@ -112,17 +115,17 @@ async function dispatch(message, signal) {
     case 'initialize':
       clientAdvertisesRoots = Object.hasOwn(params?.capabilities ?? {}, 'roots')
       return { protocolVersion: '2025-11-25', capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'codex-ssh-tunnel', version: '0.3.0' } }
+        serverInfo: { name: 'codex-ssh-tunnel', version: '0.3.1' } }
     case 'ping':
       return {}
     case 'tools/list':
       return { tools }
     case 'resources/list':
-      return { resources: [resource, terminalResource] }
+      return { resources: probeEnabled ? [terminalResource, resource] : [terminalResource] }
     case 'resources/templates/list':
       return { resourceTemplates: [] }
     case 'resources/read':
-      if (params?.uri === resourceUri) return { contents: [{ ...resource, text: html }] }
+      if (probeEnabled && params?.uri === resourceUri) return { contents: [{ ...resource, text: html }] }
       if (params?.uri === terminalUri) {
         const { renderWorkbench } = await import('../workbench/resource.mjs')
         terminalHtml ??= await renderWorkbench()

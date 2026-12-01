@@ -169,7 +169,10 @@ wire_api = "responses"
 requires_openai_auth = false
 supports_websockets = false
 `)
-    const env = { ...process.env, CODEX_HOME: home, CODEX_SSH_TUNNEL_PROBE_CONFIG: configPath }
+    const env = {
+      ...process.env, CODEX_HOME: home, CODEX_SSH_TUNNEL_PROBE_CONFIG: configPath,
+      CODEX_SSH_TUNNEL_ENABLE_PROBE: '1',
+    }
     if (savedHost) env.USERPROFILE = scratch
     const stage = await run(process.execPath, [
       resolve(repo, 'scripts', 'stage-plugin.mjs'), join(scratch, 'marketplaces'),
