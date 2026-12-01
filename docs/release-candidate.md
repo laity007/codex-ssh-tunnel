@@ -1,6 +1,6 @@
 # Windows release candidate
 
-The local candidate is **1.0.0-rc.5**. See the [Windows user guide](windows-user-guide.md) for installation, host setup, recovery, upgrade and uninstall. The Windows ZIP contains its dependency inventory, license files, upstream attribution and three local setup scripts.
+The local candidate is **1.0.0-rc.6**. See the [Windows user guide](windows-user-guide.md) for installation, host setup, recovery, upgrade and uninstall. The Windows ZIP contains its dependency inventory, license files, upstream attribution and three local setup scripts.
 
 ## Build and verify
 
@@ -14,7 +14,7 @@ Run `npm test` to verify from source. To verify a specific archive, extract it, 
 The archived Windows candidate has SHA-256:
 
 ```text
-8823910d3bc8dd2bcd7023cd3b4b2a300263c508e8bf34e9ce374af70a104a56
+10753089f759b3ffaa90494a012808c11f132e51c8e7117c9f9fe244e5b56e88
 ```
 
 ## Release checks
@@ -23,8 +23,8 @@ The archived Windows candidate has SHA-256:
 |---|---|
 | Windows 10 19045, Node.js 24.22.3, Codex CLI 0.171.0-alpha.13.2 | 20 tests pass using the expanded candidate. The actual installer and uninstaller run in the isolated user configuration. The test verifies SSH, SFTP, authorization, project switching, shared PTY, host and service restarts and preserved authorization data after uninstall. |
 | Archive contents | Marketplace, plugin and MCP manifests verified. Seven locked runtime dependencies and their license files retained. Optional CPU detection and vendored test fixtures excluded. Archive checks reject database, credential and private-key file names. The dependency audit reported zero known findings at build time. |
-| Real Codex Desktop 26.1120.6357.0 | M0 native sidebar and two-project isolation are verified. The rc.3 workbench rendered in Desktop and reached the project identity check. A draft chat cannot resolve its persisted workspace before the first message. rc.4 distinguishes that condition, offers initialization and verifies the safe pre-message/post-message behavior in the App Server test. Native shared shell, IME, SFTP flow and clean Desktop-user setup still have a separate acceptance requirement. |
-| Server compatibility | Authenticated SSH and SFTP loopback exercised using ssh2. The Linux verification workflow uses an independent loopback OpenSSH server with temporary keys to check the same protocol against OpenSSH. |
+| Real Codex Desktop 26.1120.6357.0 | M0 verified the sidebar and project isolation. rc.3 could open the workbench in a draft chat before its workspace had persisted. rc.4 adds chat initialization and loaded the authorized SSH fixture in a real Desktop chat. When the fixture process stopped, the workbench reported a general connection error. After a restart of the fixture, a Desktop operator confirmed that the workbench worked and its broker showed a connected SSH session and echoed terminal input. rc.6 adds a specific message for connection refusal. Native IME composition, the exact shared model marker, native file round-trip verification and the full clean-profile Desktop flow still require recorded evidence. |
+| Server compatibility | Authenticated SSH and SFTP loopback exercised using ssh2. The independent OpenSSH job passed against a loopback OpenSSH server with temporary keys. [CI run](https://github.com/laity007/codex-ssh-tunnel/actions/runs/46648430320) |
 | Public release | Candidate is available locally. The stable version and public release are held until applicable acceptance evidence is complete. |
 
 Windows DPAPI protects passwords, passphrases and the local service pairing key. A consistent backup and restore uses the same Windows account and device. Revocation applies to future operations and outstanding sessions. Remote commands and bytes that have already reached the server retain their effects.

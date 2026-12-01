@@ -56,6 +56,7 @@ test('host key confirmation gates real SSH authentication and changed host keys 
 
   const port = fixture.port
   await fixture.close()
+  await assert.rejects(() => connect(validLease), { code: 'SSH_CONNECTION_REFUSED' })
   fixture = await startLoopbackSsh({ port, privateKey, hostKey: newFixtureKey() })
   await assert.rejects(() => connect(validLease), { code: 'HOST_KEY_CHANGED' })
   assert.equal(fixture.authenticationAttempts, 0)

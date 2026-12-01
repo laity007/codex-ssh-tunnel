@@ -43,9 +43,7 @@ export async function openAuthorizedConnection({ store, secrets, lease, signal, 
         resolve(client)
       }
       const onError = (error) => {
-        const code = error.level === 'client-authentication' ? 'SSH_AUTHENTICATION_FAILED' :
-          error.level === 'client-timeout' ? 'SSH_CONNECTION_TIMEOUT' : 'SSH_CONNECTION_FAILED'
-        fail(verificationError ?? new SshConnectionError(code))
+        fail(verificationError ?? new SshConnectionError(connectionErrorCode(error)))
       }
       const onClose = () => fail(verificationError ?? new SshConnectionError('SSH_CONNECTION_CLOSED'))
       const onAbort = () => fail(signal.reason ?? new SshConnectionError('SSH_CONNECTION_CANCELLED'))
@@ -80,6 +78,13 @@ export async function openAuthorizedConnection({ store, secrets, lease, signal, 
   } finally {
     auth.privateKey?.fill(0)
   }
+}
+
+function connectionErrorCode(error) {
+  if (error.level === 'client-authentication') return 'SSH_AUTHENTICATION_FAILED'
+  if (error.level === 'client-timeout' || error.code === 'ETIMEDOUT') return 'SSH_CONNECTION_TIMEOUT'
+  if (error.code === 'ECONNREFUSED') return 'SSH_CONNECTION_REFUSED'
+  return 'SSH_CONNECTION_FAILED'
 }
 
 async function credentialsFor(lease, secrets) {

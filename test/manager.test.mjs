@@ -7,6 +7,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { HostStore } from '../plugins/codex-ssh-tunnel/core/host-store.mjs'
 import { listProjectHosts } from '../plugins/codex-ssh-tunnel/core/host-tools.mjs'
+import { canonicalDirectory } from '../plugins/codex-ssh-tunnel/core/local-storage.mjs'
 import { WindowsSecrets } from '../plugins/codex-ssh-tunnel/core/windows-secrets.mjs'
 import { startLoopbackSsh } from './fixtures/loopback-ssh.mjs'
 
@@ -75,7 +76,7 @@ test('private manager stdio authorizes only the selected project and never retur
   assert.deepEqual(await fromProject(projectB), { status: 'OK', hosts: [], projectName: 'B' })
   const store = new HostStore(dbPath, { readOnly: true })
   try {
-    const credentials = store.connection(projectA, hostId)
+    const credentials = store.connection(await canonicalDirectory(projectA), hostId)
     assert.equal(await new WindowsSecrets().open(credentials.secret), fixture.password)
   } finally {
     store.close()

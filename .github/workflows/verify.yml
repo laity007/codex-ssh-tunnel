@@ -28,7 +28,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm install --global --no-audit --no-fund @openai/codex@0.171.0-alpha.13.2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          codex --version
+          $globalModules = npm root -g
+          $codexPackage = Join-Path $globalModules '@openai/codex'
+          $codexNative = Get-ChildItem -LiteralPath $codexPackage -Recurse -File -Filter 'codex.exe' | Select-Object -First 1
+          if (-not $codexNative) { throw 'The installed Codex package does not contain codex.exe.' }
+          "CODEX_SSH_TUNNEL_PROBE_CODEX=$($codexNative.FullName)" >> $env:GITHUB_ENV
+          & $codexNative.FullName --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify the Windows ZIP in an isolated Codex profile
         shell: pwsh
         run: |

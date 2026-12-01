@@ -11,6 +11,12 @@
     HOST_KEY_UNCONFIRMED: 'Open the local SSH manager to verify the host fingerprint.',
     HOST_KEY_CHANGED: 'The host key changed. Review it in the local SSH manager.',
     HOST_NOT_AUTHORIZED: 'This project cannot access the selected host.',
+    SSH_CONNECTION_REFUSED: 'Connection refused. Check that the SSH server is running on the selected port.',
+    SSH_CONNECTION_TIMEOUT: 'The SSH connection timed out. Check the host address, port and network connection.',
+    SSH_CONNECTION_FAILED: 'Could not connect to the SSH host. Check the address, port and network connection.',
+    SSH_CONNECTION_CLOSED: 'The SSH connection closed before it was ready.',
+    SSH_AUTHENTICATION_FAILED: 'SSH authentication failed. Check the username and credential in the local SSH manager.',
+    SSH_IDENTITY_FILE_UNAVAILABLE: 'The SSH private key file could not be read. Check its path in the local SSH manager.',
     SSH_SESSION_NOT_FOUND: 'The session has closed or access changed.',
     SSH_TERMINAL_EXITED: 'The remote shell exited. Open another session to start a shell.',
     BROKER_STARTUP_FAILED: 'The local SSH service did not start. Check the plugin installation.',
@@ -111,6 +117,8 @@
     view.close.disabled = !selected
     filePanel?.session(selected?.id)
     terminal.reset()
+    terminal.options.disableStdin = !selected
+    terminal.options.cursorBlink = Boolean(selected)
     if (selected) {
       fit.fit()
       terminal.focus()
@@ -230,7 +238,7 @@
       setLanguage(handshake?.hostContext?.locale ?? navigator.language)
       send({ method: 'ui/notifications/initialized' })
       terminal = new window.Terminal({
-        cursorBlink: true, fontFamily: 'Consolas, monospace', fontSize: 13, scrollback: 2000,
+        disableStdin: true, cursorBlink: false, fontFamily: 'Consolas, monospace', fontSize: 13, scrollback: 2000,
         theme: { background: '#10151e', foreground: '#e7edf5', cursor: '#61ccbe' },
         allowProposedApi: false,
       })

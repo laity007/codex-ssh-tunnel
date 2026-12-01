@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFile, fork, spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -110,7 +110,7 @@ async function awaitTurn(rpc, turnId) {
 
 test('the clean Codex profile completes SSH, SFTP, restart and uninstall',
   { timeout: 90000 }, async (t) => {
-    const scratch = await mkdtemp(join(tmpdir(), 'codex-ssh-host-'))
+    const scratch = await realpath(await mkdtemp(join(tmpdir(), 'codex-ssh-host-')))
     const home = join(scratch, 'home')
     const projectA = join(scratch, 'A')
     const projectB = join(scratch, 'B')
@@ -142,6 +142,7 @@ test('the clean Codex profile completes SSH, SFTP, restart and uninstall',
       sshFixture = await startLoopbackSsh({ privateKey, sftp: createSftpFixture() })
       const database = new HostStore(join(localStore, 'hosts.sqlite'))
       try {
+        if (isAbsolute(codex)) database.setCodexExecutable(codex)
         savedHost = database.saveHost({
           name: 'Project A host', host: sshFixture.host, port: sshFixture.port, username: sshFixture.username,
           identityFile,
