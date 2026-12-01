@@ -1,6 +1,6 @@
 {
   "name": "codex-ssh-tunnel",
-  "version": "0.1.0",
-  "description": "Read-only host compatibility preview for the Codex SSH workspace.",
+  "version": "0.2.0",
+  "description": "Discover the SSH hosts authorized for the current Codex project.",
   "mcpServers": "./.mcp.json"
 }

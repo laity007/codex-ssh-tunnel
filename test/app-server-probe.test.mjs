@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { HostStore } from '../plugins/codex-ssh-tunnel/core/host-store.mjs'
 
 const codex = process.env.CODEX_SSH_TUNNEL_PROBE_CODEX || 'codex'
 const repo = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -122,6 +123,21 @@ test('installed probe resolves persisted app-server threads and checks explicit/
     })
     const fixture = await fixtureModel(t)
     await Promise.all([mkdir(home), mkdir(projectA), mkdir(projectB)])
+    let savedHost
+    if (process.platform === 'win32') {
+      const localStore = join(scratch, 'AppData', 'Local', 'codex-ssh-tunnel')
+      await mkdir(localStore, { recursive: true })
+      const database = new HostStore(join(localStore, 'hosts.sqlite'))
+      try {
+        savedHost = database.saveHost({
+          name: 'Project A host', host: 'demo.invalid', username: 'fixture',
+          identityFile: join(scratch, 'private-key-fixture'),
+        })
+        database.grant(projectA, savedHost)
+      } finally {
+        database.close()
+      }
+    }
     await writeFile(configPath, JSON.stringify({ version: 1, projectA, projectB }))
     await writeFile(join(home, 'config.toml'), `
 model = "fixture"
@@ -137,6 +153,7 @@ requires_openai_auth = false
 supports_websockets = false
 `)
     const env = { ...process.env, CODEX_HOME: home, CODEX_SSH_TUNNEL_PROBE_CONFIG: configPath }
+    if (savedHost) env.USERPROFILE = scratch
     await run(codex, ['plugin', 'marketplace', 'add', resolve(repo)], { env, windowsHide: true })
     await run(codex, ['plugin', 'add', 'codex-ssh-tunnel@codex-ssh-tunnel-local'], { env, windowsHide: true })
     child = spawn(codex, ['app-server', '--enable', 'enable_mcp_apps'], { env, windowsHide: true })
@@ -179,6 +196,13 @@ supports_websockets = false
     assert.equal(hostsA.hosts.length, 1)
     assert.equal(hostsB.status, 'PROJECT_NOT_AUTHORIZED')
     assert.deepEqual(hostsB.hosts, [])
+    if (savedHost) {
+      const authorized = data(await call(threadA, 'list_hosts'))
+      assert.equal(authorized.status, 'OK')
+      assert.equal(authorized.hosts[0]?.id, savedHost)
+      assert.equal(authorized.hosts[0]?.identityFile, undefined)
+      assert.deepEqual(data(await call(threadB, 'list_hosts')), { status: 'OK', hosts: [] })
+    }
     const forgedPath = await call(threadB, 'list_demo_hosts', { projectRoot: projectA })
     assert.ok(forgedPath.error || forgedPath.result?.isError)
     assert.equal(data(await call(threadA, 'read_demo_session', { sessionId })).marker, marker)
@@ -194,6 +218,9 @@ supports_websockets = false
     })
     const advertisedTool = Object.values(catalog.data[0].tools)
       .find(({ name }) => name === 'open_ssh_workbench_probe')
+    assert.deepEqual(Object.values(catalog.data[0].tools).map(({ name }) => name).sort(), [
+      'list_demo_hosts', 'list_hosts', 'open_ssh_workbench_probe', 'read_demo_session',
+    ])
     assert.equal(advertisedTool._meta.ui.resourceUri, workbenchURI)
     assert.deepEqual(advertisedTool._meta['openai/ui'].entrypoints, [{ type: 'thread' }])
     const resource = await requireResult('mcpServer/resource/read', {

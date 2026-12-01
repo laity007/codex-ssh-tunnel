@@ -9,6 +9,12 @@ const html = await readFile(new URL('./workbench.html', import.meta.url), 'utf8'
 const emptyInput = { type: 'object', properties: {}, additionalProperties: false }
 const tools = [
   {
+    name: 'list_hosts',
+    title: 'List project SSH hosts',
+    description: 'List saved SSH hosts that the operator explicitly granted to the current Codex project.',
+    inputSchema: emptyInput,
+  },
+  {
     name: 'list_demo_hosts',
     title: 'List SSH fixture hosts',
     description: 'Check which synthetic SSH hosts the current Codex project can see.',
@@ -49,19 +55,25 @@ async function callTool(params) {
     return null
   }
 
-  const context = await projectContext(params._meta)
-  const allowed = context.status === 'AUTHORIZED'
-  const result = {
-    ...context,
-    source: 'thread/read',
-    metadataKeys: Object.keys(params._meta ?? {}).sort(),
-    clientAdvertisesRoots,
-  }
-  if (name === 'read_demo_session') {
-    if (allowed && args.sessionId === demoSessionId) result.marker = 'M0_PROJECT_A_SESSION'
-    else if (allowed) result.status = 'SESSION_NOT_FOUND'
+  let result
+  if (name === 'list_hosts') {
+    const { listProjectHosts } = await import('../core/host-tools.mjs')
+    result = await listProjectHosts(params._meta)
   } else {
-    result.hosts = allowed ? [{ id: 'demo', name: 'Local SSH fixture', host: 'demo.invalid' }] : []
+    const context = await projectContext(params._meta)
+    const allowed = context.status === 'AUTHORIZED'
+    result = {
+      ...context,
+      source: 'thread/read',
+      metadataKeys: Object.keys(params._meta ?? {}).sort(),
+      clientAdvertisesRoots,
+    }
+    if (name === 'read_demo_session') {
+      if (allowed && args.sessionId === demoSessionId) result.marker = 'M0_PROJECT_A_SESSION'
+      else if (allowed) result.status = 'SESSION_NOT_FOUND'
+    } else {
+      result.hosts = allowed ? [{ id: 'demo', name: 'Local SSH fixture', host: 'demo.invalid' }] : []
+    }
   }
   return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] }
 }
@@ -72,7 +84,7 @@ async function dispatch(message) {
     case 'initialize':
       clientAdvertisesRoots = Object.hasOwn(params?.capabilities ?? {}, 'roots')
       return { protocolVersion: '2025-11-25', capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'codex-ssh-tunnel', version: '0.1.0' } }
+        serverInfo: { name: 'codex-ssh-tunnel', version: '0.2.0' } }
     case 'ping':
       return {}
     case 'tools/list':

@@ -2,25 +2,34 @@ import { generateKeyPairSync } from 'node:crypto'
 import { once } from 'node:events'
 import ssh2 from 'ssh2'
 
-const { Server } = ssh2
-const key = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey
+const { Server, utils } = ssh2
+export const newFixtureKey = () => generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey
   .export({ format: 'pem', type: 'pkcs1' })
+const key = newFixtureKey()
 
-export async function startLoopbackSsh() {
+export async function startLoopbackSsh({ hostKey = key, port = 0, privateKey } = {}) {
   const host = '127.0.0.1'
   const username = 'fixture'
   const password = 'fixture-local-only'
   const marker = 'M0_LOOPBACK_SSH'
+  const allowedKey = privateKey && utils.parseKey(privateKey)
   const clients = new Set()
-  const server = new Server({ hostKeys: [key] }, (client) => {
+  let authenticationAttempts = 0
+  const server = new Server({ hostKeys: [hostKey] }, (client) => {
     clients.add(client)
     client.on('error', () => {})
     client.once('close', () => clients.delete(client))
     client.on('authentication', (context) => {
-      if (context.method === 'password' && context.username === username && context.password === password) {
+      authenticationAttempts++
+      if (!allowedKey && context.method === 'password' && context.username === username &&
+          context.password === password) {
+        context.accept()
+      } else if (allowedKey && context.method === 'publickey' && context.username === username &&
+          allowedKey.getPublicSSH().equals(context.key.data) &&
+          (!context.signature || allowedKey.verify(context.blob, context.signature, context.hashAlgo) === true)) {
         context.accept()
       } else {
-        context.reject(['password'])
+        context.reject([allowedKey ? 'publickey' : 'password'])
       }
     })
     client.once('ready', () => {
@@ -38,10 +47,11 @@ export async function startLoopbackSsh() {
       })
     })
   })
-  server.listen(0, host)
+  server.listen(port, host)
   await once(server, 'listening')
   return {
     host, port: server.address().port, username, password, marker,
+    get authenticationAttempts() { return authenticationAttempts },
     async close() {
       for (const client of clients) client.end()
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
