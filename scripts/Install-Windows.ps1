@@ -2,8 +2,8 @@
 param([string]$CodexExecutable)
 
 $ErrorActionPreference = 'Stop'
-if (-not $CodexExecutable) { $CodexExecutable = (Get-Command codex.exe -CommandType Application).Source }
-$node = (Get-Command node.exe -CommandType Application).Source
+if (-not $CodexExecutable) { $CodexExecutable = (Get-Command codex.exe -CommandType Application -TotalCount 1).Source }
+$node = (Get-Command node.exe -CommandType Application -TotalCount 1).Source
 $runtimeVersion = [version]((& $node --version).TrimStart('v'))
 if ($LASTEXITCODE -ne 0 -or $runtimeVersion -lt [version]'22.13') { throw 'Node.js 22.13 or later is required.' }
 

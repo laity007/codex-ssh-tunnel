@@ -3,8 +3,8 @@ param([string]$CodexExecutable)
 
 $ErrorActionPreference = 'Stop'
 if (-not $PSCmdlet.ShouldProcess('codex-ssh-tunnel', 'Stop the SSH service and uninstall the Codex plugin')) { return }
-if (-not $CodexExecutable) { $CodexExecutable = (Get-Command codex.exe -CommandType Application).Source }
-$node = (Get-Command node.exe -CommandType Application).Source
+if (-not $CodexExecutable) { $CodexExecutable = (Get-Command codex.exe -CommandType Application -TotalCount 1).Source }
+$node = (Get-Command node.exe -CommandType Application -TotalCount 1).Source
 
 $marketplace = 'codex-ssh-tunnel-local'
 $plugin = "codex-ssh-tunnel@$marketplace"

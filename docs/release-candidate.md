@@ -1,6 +1,6 @@
 # Windows release candidate
 
-The local candidate is **1.0.0-rc.4**. See the [Windows user guide](windows-user-guide.md) for installation, host setup, recovery, upgrade and uninstall. The Windows ZIP contains its dependency inventory, license files, upstream attribution and three local setup scripts.
+The local candidate is **1.0.0-rc.5**. See the [Windows user guide](windows-user-guide.md) for installation, host setup, recovery, upgrade and uninstall. The Windows ZIP contains its dependency inventory, license files, upstream attribution and three local setup scripts.
 
 ## Build and verify
 
@@ -14,7 +14,7 @@ Run `npm test` to verify from source. To verify a specific archive, extract it, 
 The archived Windows candidate has SHA-256:
 
 ```text
-4dba238e3b12567be4982785e281955f87d6abd1201421d2ba71dec7284ccd01
+8823910d3bc8dd2bcd7023cd3b4b2a300263c508e8bf34e9ce374af70a104a56
 ```
 
 ## Release checks

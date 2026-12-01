@@ -5,10 +5,10 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, System.Windows.Forms
 
 if (-not $NodeExecutable) {
-    $NodeExecutable = (Get-Command node.exe -CommandType Application).Source
+    $NodeExecutable = (Get-Command node.exe -CommandType Application -TotalCount 1).Source
 }
 if (-not $CodexExecutable) {
-    $CodexExecutable = (Get-Command codex.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+    $CodexExecutable = (Get-Command codex.exe -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue).Source
 }
 $NodeExecutable = (Resolve-Path -LiteralPath $NodeExecutable).Path
 if ($CodexExecutable) { $CodexExecutable = (Resolve-Path -LiteralPath $CodexExecutable).Path }

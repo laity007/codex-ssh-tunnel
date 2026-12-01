@@ -110,7 +110,8 @@ test('authenticated SFTP operations round-trip bytes and preserve the old target
   await call('cancel_file_transfer', { transferId: first.id })
   await until(async () => (await getStatus(first.id)).state === 'cancelled')
   assert.equal(digest(await readFile(join(root, 'roundtrip.bin'))), digest(binary))
-  const switched = await call('start_file_transfer', args)
+  remote.set('/switch', randomBytes(256 * 1024))
+  const switched = await call('start_file_transfer', { ...args, remotePath: '/switch' })
   await until(async () => (await getStatus(switched.id)).bytes > 0)
   currentA = other
   await assert.rejects(() => getStatus(switched.id), { code: 'SFTP_TRANSFER_NOT_FOUND' })

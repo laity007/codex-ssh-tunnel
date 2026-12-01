@@ -2,7 +2,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
-$node = (Get-Command node.exe -CommandType Application).Source
+$node = (Get-Command node.exe -CommandType Application -TotalCount 1).Source
 $stage = & $node (Join-Path $PSScriptRoot 'stage-plugin.mjs')
 if ($LASTEXITCODE -ne 0) { throw 'Plugin staging failed.' }
 $manifest = Get-Content -Raw (Join-Path $stage 'plugins\codex-ssh-tunnel\.codex-plugin\plugin.json') | ConvertFrom-Json
