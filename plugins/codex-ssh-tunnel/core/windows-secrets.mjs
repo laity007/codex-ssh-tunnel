@@ -39,7 +39,7 @@ async function protect(method, bytes, code) {
     const script = `
       $ErrorActionPreference = 'Stop'
       [Console]::Error.WriteLine('DPAPI_STAGE_START')
-      Add-Type -AssemblyName System.Security
+      [void][Reflection.Assembly]::Load('System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')
       [Console]::Error.WriteLine('DPAPI_STAGE_ASSEMBLY')
       $bytes = [Convert]::FromBase64String([Console]::In.ReadLine())
       [Console]::Error.WriteLine('DPAPI_STAGE_INPUT')
