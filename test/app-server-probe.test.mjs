@@ -1,0 +1,229 @@
+import assert from 'node:assert/strict'
+import { execFile, spawn } from 'node:child_process'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+
+const codex = process.env.CODEX_SSH_TUNNEL_PROBE_CODEX || 'codex'
+const repo = dirname(dirname(fileURLToPath(import.meta.url)))
+const run = promisify(execFile)
+const serverName = 'codex_ssh_tunnel'
+const marker = 'M0_PROJECT_A_SESSION'
+const sessionId = 'm0-demo-session'
+const workbenchURI = 'ui://codex-ssh-tunnel/m0-workbench'
+
+function rpcClient(child) {
+  let nextId = 0
+  const pending = new Map()
+  const events = []
+  const receiver = createInterface({ input: child.stdout })
+  const send = (message) => child.stdin.write(JSON.stringify(message) + '\n')
+  receiver.on('line', (line) => {
+    const message = JSON.parse(line)
+    const done = pending.get(message.id)
+    if (done) {
+      pending.delete(message.id)
+      done(message)
+    } else if (message.method) {
+      events.push(message)
+    }
+  })
+  return {
+    events,
+    send,
+    request(method, params) {
+      const id = ++nextId
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pending.delete(id)
+          reject(new Error(`App Server timed out in ${method}`))
+        }, 15000)
+        pending.set(id, (message) => {
+          clearTimeout(timer)
+          resolve(message)
+        })
+        send({ id, method, params })
+      })
+    },
+  }
+}
+
+async function fixtureModel(t) {
+  const requests = []
+  const server = createServer(async (req, res) => {
+    if (req.method !== 'POST' || req.url !== '/responses') {
+      res.writeHead(404).end()
+      return
+    }
+    let body = ''
+    for await (const chunk of req) body += chunk
+    const request = JSON.parse(body)
+    requests.push(request)
+    const namespace = request.tools?.find(({ type, tools }) => type === 'namespace' &&
+      tools?.some(({ name }) => name === 'list_demo_hosts'))
+    const lastUser = request.input?.findLastIndex(({ type, role }) => type === 'message' && role === 'user')
+    const call = !request.input?.slice(lastUser + 1).some(({ type }) => type === 'function_call_output') && namespace
+    const serial = requests.length
+    const item = call ? {
+      type: 'function_call', id: `fc_probe_${serial}`, call_id: `call_probe_${serial}`,
+      namespace: namespace.name, name: 'list_demo_hosts', arguments: '{}',
+    } : {
+      type: 'message', id: `msg_probe_${serial}`, role: 'assistant', status: 'completed',
+      content: [{ type: 'output_text', text: 'Probe completed.', annotations: [] }],
+    }
+    const response = { id: `resp_probe_${serial}`, status: 'completed', output: [item] }
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    for (const event of [
+      { type: 'response.created', response: { id: response.id, output: [] } },
+      { type: 'response.output_item.added', output_index: 0, item },
+      { type: 'response.output_item.done', output_index: 0, item },
+      { type: 'response.completed', response },
+    ]) res.write(`data: ${JSON.stringify(event)}\n\n`)
+    res.end()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  return { url: `http://127.0.0.1:${server.address().port}`, requests }
+}
+
+async function awaitTurn(rpc, turnId) {
+  const deadline = Date.now() + 15000
+  while (Date.now() < deadline) {
+    const event = rpc.events.find(({ method, params }) =>
+      method === 'turn/completed' && params.turn.id === turnId)
+    if (event) return event.params.turn
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  throw new Error('The fixture turn did not complete')
+}
+
+test('installed probe resolves persisted app-server threads and checks explicit/model routing',
+  { timeout: 65000 }, async (t) => {
+    const scratch = await mkdtemp(join(tmpdir(), 'codex-ssh-host-'))
+    const home = join(scratch, 'home')
+    const projectA = join(scratch, 'A')
+    const projectB = join(scratch, 'B')
+    const configPath = join(scratch, 'fixtures.json')
+    let child
+    let exit
+    t.after(async () => {
+      if (child) {
+        child.kill()
+        await exit
+      }
+      await rm(scratch, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
+    })
+    const fixture = await fixtureModel(t)
+    await Promise.all([mkdir(home), mkdir(projectA), mkdir(projectB)])
+    await writeFile(configPath, JSON.stringify({ version: 1, projectA, projectB }))
+    await writeFile(join(home, 'config.toml'), `
+model = "fixture"
+model_provider = "fixture"
+approval_policy = "never"
+web_search = "disabled"
+
+[model_providers.fixture]
+name = "Loopback probe model"
+base_url = "${fixture.url}"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false
+`)
+    const env = { ...process.env, CODEX_HOME: home, CODEX_SSH_TUNNEL_PROBE_CONFIG: configPath }
+    await run(codex, ['plugin', 'marketplace', 'add', resolve(repo)], { env, windowsHide: true })
+    await run(codex, ['plugin', 'add', 'codex-ssh-tunnel@codex-ssh-tunnel-local'], { env, windowsHide: true })
+    child = spawn(codex, ['app-server', '--enable', 'enable_mcp_apps'], { env, windowsHide: true })
+    let stderr = ''
+    child.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk).slice(-12000)
+    })
+    exit = once(child, 'exit')
+
+    const rpc = rpcClient(child)
+    const requireResult = async (method, params) => {
+      const body = await rpc.request(method, params)
+      assert.ok(!body.error, JSON.stringify(body.error) + '\n' + stderr)
+      return body.result
+    }
+    await requireResult('initialize', {
+      clientInfo: { name: 'codex_ssh_tunnel_test', version: '0.1.0' },
+      capabilities: { experimentalApi: true },
+    })
+    rpc.send({ method: 'initialized' })
+    const threadA = (await requireResult('thread/start', { cwd: projectA })).thread.id
+    const threadB = (await requireResult('thread/start', { cwd: projectB })).thread.id
+    for (const threadId of [threadA, threadB]) {
+      const { turn } = await requireResult('turn/start', {
+        threadId, input: [{ type: 'text', text: 'Check which SSH fixture hosts this project can see.' }],
+      })
+      assert.equal((await awaitTurn(rpc, turn.id)).status, 'completed')
+    }
+    const call = (threadId, tool, args = {}, meta) => rpc.request('mcpServer/tool/call', {
+      threadId, server: serverName, tool, arguments: args, _meta: meta,
+    })
+    const data = (body) => {
+      assert.ok(!body.error, JSON.stringify(body.error) + '\n' + stderr)
+      assert.ok(!body.result?.isError, JSON.stringify(body.result))
+      return body.result.structuredContent
+    }
+    const hostsA = data(await call(threadA, 'list_demo_hosts'))
+    const hostsB = data(await call(threadB, 'list_demo_hosts'))
+    assert.equal(hostsA.status, 'AUTHORIZED')
+    assert.equal(hostsA.hosts.length, 1)
+    assert.equal(hostsB.status, 'PROJECT_NOT_AUTHORIZED')
+    assert.deepEqual(hostsB.hosts, [])
+    const forgedPath = await call(threadB, 'list_demo_hosts', { projectRoot: projectA })
+    assert.ok(forgedPath.error || forgedPath.result?.isError)
+    assert.equal(data(await call(threadA, 'read_demo_session', { sessionId })).marker, marker)
+    assert.equal(data(await call(threadB, 'read_demo_session', { sessionId })).marker, undefined)
+
+    const forgedMeta = await call(threadB, 'list_demo_hosts', {}, { threadId: threadA })
+    assert.notEqual(forgedMeta.result?.structuredContent?.status, 'AUTHORIZED',
+      'Caller-supplied metadata cannot select a different project')
+    const opened = data(await call(threadA, 'open_ssh_workbench_probe'))
+    assert.equal(opened.status, 'AUTHORIZED')
+    const catalog = await requireResult('mcpServerStatus/list', {
+      threadId: threadA, serverName,
+    })
+    const advertisedTool = Object.values(catalog.data[0].tools)
+      .find(({ name }) => name === 'open_ssh_workbench_probe')
+    assert.equal(advertisedTool._meta.ui.resourceUri, workbenchURI)
+    assert.deepEqual(advertisedTool._meta['openai/ui'].entrypoints, [{ type: 'thread' }])
+    const resource = await requireResult('mcpServer/resource/read', {
+      threadId: threadA, server: serverName, uri: workbenchURI,
+    })
+    assert.equal(resource.contents[0].mimeType, 'text/html;profile=mcp-app')
+    assert.match(resource.contents[0].text, /SSH Workbench Probe/)
+
+    const modelResults = rpc.events.flatMap(({ method, params }) =>
+      method === 'item/completed' && params.item.type === 'mcpToolCall' ? [params.item] : [])
+    assert.equal(modelResults.length, 2,
+      'Loopback model issued a normal MCP tool call on both threads: ' +
+      JSON.stringify(fixture.requests.map(({ tools, input }) => ({
+        tools: tools?.map(({ name, type, tools }) => [type, name, tools?.map(({ name }) => name)]),
+        input: input?.map(({ type }) => type),
+      }))))
+    assert.deepEqual(modelResults.map(({ result }) => result?.structuredContent?.project), ['A', 'B'])
+    assert.deepEqual(modelResults.map(({ result }) => result?.structuredContent?.status),
+      ['AUTHORIZED', 'PROJECT_NOT_AUTHORIZED'])
+    assert.ok(fixture.requests.length >= 4)
+
+    const { turn: moved } = await requireResult('turn/start', {
+      threadId: threadA, cwd: projectB,
+      input: [{ type: 'text', text: 'Check the fixture hosts after changing this chat to project B.' }],
+    })
+    assert.equal((await awaitTurn(rpc, moved.id)).status, 'completed')
+    const movedModelCall = rpc.events.findLast(({ method, params }) =>
+      method === 'item/completed' && params.turnId === moved.id && params.item.type === 'mcpToolCall')
+    assert.equal(movedModelCall?.params.item.result?.structuredContent?.status, 'PROJECT_NOT_AUTHORIZED')
+    const afterMove = data(await call(threadA, 'read_demo_session', { sessionId }))
+    assert.equal(afterMove.marker, undefined, 'A session must no longer be accessible from a moved chat')
+    assert.equal(afterMove.status, 'PROJECT_NOT_AUTHORIZED')
+  })

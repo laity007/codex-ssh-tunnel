@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "codex_ssh_tunnel": {
+      "command": "node",
+      "args": ["./probe/server.mjs"],
+      "cwd": ".",
+      "env_vars": ["CODEX_HOME", "CODEX_SSH_TUNNEL_PROBE_CONFIG", "CODEX_SSH_TUNNEL_PROBE_CODEX"]
+    }
+  }
+}

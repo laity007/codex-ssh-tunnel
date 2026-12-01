@@ -1,0 +1,11 @@
+{
+  "name": "codex-ssh-tunnel-local",
+  "interface": { "displayName": "Codex SSH Tunnel" },
+  "plugins": [
+    {
+      "name": "codex-ssh-tunnel",
+      "source": { "source": "local", "path": "./plugins/codex-ssh-tunnel" },
+      "category": "Developer Tools"
+    }
+  ]
+}

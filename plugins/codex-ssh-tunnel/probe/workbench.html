@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSH Workbench Probe</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.5 system-ui, sans-serif; }
+  body { margin: 0; padding: 24px; }
+  main { max-width: 32rem; }
+  h1 { font-size: 1.3rem; margin: 0 0 12px; }
+  output { display: block; margin: 12px 0; overflow-wrap: anywhere; }
+  button { font: inherit; padding: 6px 12px; cursor: pointer; }
+</style>
+<main>
+  <h1>SSH Workbench Probe</h1>
+  <output id="entry" aria-live="polite">Waiting for the chat tab to load…</output>
+  <button id="check" type="button" disabled>Check project access</button>
+  <output id="status" aria-live="polite"></output>
+</main>
+<script>
+  const entry = document.getElementById('entry')
+  const check = document.getElementById('check')
+  const status = document.getElementById('status')
+  const pending = new Map()
+  let nextId = 0
+
+  function send(message) {
+    window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*')
+  }
+
+  function request(method, params) {
+    const id = ++nextId
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        pending.delete(id)
+        reject(new Error('The host did not answer.'))
+      }, 8000)
+      pending.set(id, (message) => {
+        clearTimeout(timeout)
+        if (message.error) reject(new Error('The host rejected the request.'))
+        else resolve(message.result)
+      })
+      send({ id, method, params })
+    })
+  }
+
+  function show(result, target) {
+    const data = result?.structuredContent
+    if (!data) return
+    const project = data.project ? 'Project ' + data.project + ' · ' : ''
+    const hosts = Array.isArray(data.hosts) ? ' · ' + data.hosts.length + ' fixture hosts' : ''
+    target.textContent = project + data.status + hosts
+  }
+
+  window.addEventListener('message', ({ source, data }) => {
+    if (source !== window.parent || data?.jsonrpc !== '2.0') return
+    if (data.method === 'ui/notifications/tool-result') show(data.params, entry)
+    const settle = pending.get(data.id)
+    if (settle) {
+      pending.delete(data.id)
+      settle(data)
+    }
+  })
+
+  check.addEventListener('click', async () => {
+    check.disabled = true
+    status.textContent = 'Checking…'
+    try {
+      const result = await request('tools/call', { name: 'list_demo_hosts', arguments: {} })
+      status.textContent = 'No fixture data was returned.'
+      show(result, status)
+    } catch (error) {
+      status.textContent = error.message
+    } finally {
+      check.disabled = false
+    }
+  })
+
+  request('ui/initialize', {
+    appInfo: { name: 'Codex SSH Workbench Probe', version: '0.1.0' },
+    appCapabilities: {},
+    protocolVersion: '2026-01-26',
+  }).then(() => {
+    send({ method: 'ui/notifications/initialized' })
+    if (entry.textContent.startsWith('Waiting')) entry.textContent = 'Chat tab connected.'
+    check.disabled = false
+  }, () => {
+    entry.textContent = 'The host did not initialize the chat tab.'
+  })
+</script>
+</html>
