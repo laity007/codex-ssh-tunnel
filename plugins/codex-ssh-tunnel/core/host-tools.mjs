@@ -19,8 +19,8 @@ export async function listProjectHosts(meta, {
     let root
     try {
       root = await canonicalDirectory(await lookup(threadId, store.getCodexExecutable()))
-    } catch {
-      return { status: 'HOST_PROJECT_UNAVAILABLE', hosts: [] }
+    } catch (error) {
+      return { status: error.code === 'HOST_CHAT_NOT_SAVED' ? error.code : 'HOST_PROJECT_UNAVAILABLE', hosts: [] }
     }
     const hosts = store.listHosts(root)
     return { status: 'OK', hosts, projectName: basename(root) || root }

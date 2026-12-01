@@ -19,7 +19,7 @@ If the Desktop-bundled Codex CLI is outside PATH, pass its absolute path to both
 
 1. In the local manager, create a host using its direct address, port and SSH user. Choose a key file or enter a password. A key passphrase is stored with Windows DPAPI for the current account. Basic OpenSSH configuration can be previewed before copying its fields to the form.
 2. Choose the project folder that you opened in Codex and grant it access. The first test connection reports the host fingerprint. Verify it against a trusted source and approve it in the manager. Run the connection test again.
-3. In a new chat inside that project, use the side pane's new-tab menu to open **SSH Workbench**. Choose a host and connect. Select **Terminal** for the shared shell or **Files** for SFTP.
+3. In a chat inside that project, use the side pane's new-tab menu to open **SSH Workbench**. A new chat needs a saved message before the workspace can be verified. If the workbench shows **Initialize this chat**, use it or send “List this project’s authorized SSH hosts” in the chat, then refresh. Choose a host and connect. Select **Terminal** for the shared shell or **Files** for SFTP.
 4. In **Files**, select a local or remote file. Use the corresponding transfer button or drag to the opposite pane. Confirm the displayed destination. The workbench reports transferred bytes and offers cancellation.
 5. In the same chat you can ask Codex to list the project's SSH hosts or use an approved SSH session. A different project uses its own grants. Revoke an existing grant from the manager to close its sessions and cancel active operations.
 
@@ -28,6 +28,7 @@ If the Desktop-bundled Codex CLI is outside PATH, pass its absolute path to both
 | Symptom | Action |
 |---|---|
 | Workbench is missing | Open a new local project chat and check the side-pane new-tab menu. Verify the marketplace registration and Node PATH. Existing chats can retain a prior tool catalog or tab. |
+| The workbench asks to initialize this chat | Send the first message in that same project chat and refresh the workbench. This lets Codex save the workspace identity. |
 | The project has no authorized hosts | Check the actual project folder in Codex and the matching grant in the Windows manager. A separate worktree has its own grant. |
 | The host fingerprint changed | Verify the new fingerprint independently and review the pending entry in the manager before connecting. |
 | The SSH service restarted | Open a new SSH session. Hosts, trust and grants persist. SSH sessions and transient transfer progress are held in the running service. |

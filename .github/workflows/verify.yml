@@ -1,0 +1,61 @@
+name: Verify SSH workbench
+
+on:
+  push:
+    branches: [main, m5-release-candidate]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Install locked dependencies and the tested Codex CLI
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm install --global --no-audit --no-fund @openai/codex@0.171.0-alpha.13.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          codex --version
+      - name: Verify the Windows ZIP in an isolated Codex profile
+        shell: pwsh
+        run: |
+          $output = powershell.exe -NoProfile -File .\scripts\Package-Windows.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $archive = $output[0]
+          $expanded = Join-Path $env:RUNNER_TEMP 'codex-ssh-tunnel-package'
+          Expand-Archive -LiteralPath $archive -DestinationPath $expanded
+          $env:CODEX_SSH_TUNNEL_TEST_MARKETPLACE = $expanded
+          npm test
+
+  linux-openssh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Install locked dependencies, Codex CLI and OpenSSH
+        run: |
+          npm ci --ignore-scripts
+          npm install --global --no-audit --no-fund @openai/codex@0.171.0-alpha.13.2
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-server
+          codex --version
+      - name: Verify against a separate loopback OpenSSH server
+        run: bash scripts/test-openssh-linux.sh

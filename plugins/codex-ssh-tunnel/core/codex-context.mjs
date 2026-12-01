@@ -9,6 +9,13 @@ export function hostThreadId(meta) {
   return typeof id === 'string' && threadIdPattern.test(id) ? id : null
 }
 
+export class HostContextError extends Error {
+  constructor(code) {
+    super(code)
+    this.code = code
+  }
+}
+
 export async function readHostCwd(threadId, executable) {
   const reader = new CodexThreadReader()
   try {
@@ -81,8 +88,12 @@ function launchReader(executable) {
     if (!request) return
     pending.delete(message.id)
     clearTimeout(request.timer)
-    if (message.error) request.reject(new Error('Host declined the lookup'))
-    else request.resolve(message.result)
+    if (message.error) {
+      const detail = typeof message.error.message === 'string' ? message.error.message : ''
+      const missing = request.method === 'thread/read' &&
+        /thread (?:not loaded|not found|has no saved (?:rollout|transcript))|no rollout found/i.test(detail)
+      request.reject(new HostContextError(missing ? 'HOST_CHAT_NOT_SAVED' : 'HOST_PROJECT_UNAVAILABLE'))
+    } else request.resolve(message.result)
   })
 
   const send = (message) => child.stdin.write(JSON.stringify(message) + '\n')
@@ -93,7 +104,7 @@ function launchReader(executable) {
       const id = ++serial
       const timer = setTimeout(() => stop(new Error('Host lookup timed out')), 5000)
       timer.unref()
-      pending.set(id, { resolve, reject, timer })
+      pending.set(id, { resolve, reject, timer, method })
       send({ id, method, params })
     })
   }

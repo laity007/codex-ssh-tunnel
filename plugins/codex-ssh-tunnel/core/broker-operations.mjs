@@ -21,8 +21,8 @@ export function createBrokerOperations({ store, sessions, lookup = readHostCwd }
     async function resolveRoot() {
       try {
         return await canonicalDirectory(await lookup(id, store.getCodexExecutable()))
-      } catch {
-        throw new BrokerError('HOST_PROJECT_UNAVAILABLE')
+      } catch (error) {
+        throw new BrokerError(error.code === 'HOST_CHAT_NOT_SAVED' ? error.code : 'HOST_PROJECT_UNAVAILABLE')
       }
     }
     const root = await resolveRoot()

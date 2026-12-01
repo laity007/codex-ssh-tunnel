@@ -221,6 +221,12 @@ supports_websockets = false
     const threadA = (await requireResult('thread/start', { cwd: projectA })).thread.id
     const threadB = (await requireResult('thread/start', { cwd: projectB })).thread.id
     const threadC = savedHost ? (await requireResult('thread/start', { cwd: projectA })).thread.id : null
+    if (savedHost) {
+      const draft = await requireResult('mcpServer/tool/call', {
+        threadId: threadA, server: serverName, tool: 'list_hosts', arguments: {},
+      })
+      assert.deepEqual(draft.structuredContent, { status: 'HOST_CHAT_NOT_SAVED', hosts: [] })
+    }
     for (const threadId of [threadA, threadB, threadC].filter(Boolean)) {
       const { turn } = await requireResult('turn/start', {
         threadId, input: [{ type: 'text', text: 'Check which SSH fixture hosts this project can see.' }],

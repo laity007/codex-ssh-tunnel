@@ -1,11 +1,13 @@
 (() => {
   const { translate: t, setLanguage } = window.sshWorkbenchLocale
   const view = Object.fromEntries(
-    ['hosts', 'sessions', 'connect', 'close', 'refresh', 'status', 'terminal']
+    ['hosts', 'sessions', 'connect', 'close', 'refresh', 'status', 'terminal', 'initialize-chat']
       .map((name) => [name, document.getElementById(name)]))
   const messages = {
     HOST_LIBRARY_UNAVAILABLE: 'Open the local SSH manager to save a host and grant this project access.',
     HOST_PROJECT_UNAVAILABLE: 'Open a saved local Codex project chat, then refresh.',
+    HOST_CHAT_NOT_SAVED: 'This project chat has no saved message yet. Initialize it to find the authorized hosts.',
+    HOST_THREAD_MISSING: 'Open SSH Workbench beside a local project chat.',
     HOST_KEY_UNCONFIRMED: 'Open the local SSH manager to verify the host fingerprint.',
     HOST_KEY_CHANGED: 'The host key changed. Review it in the local SSH manager.',
     HOST_NOT_AUTHORIZED: 'This project cannot access the selected host.',
@@ -22,6 +24,8 @@
   let terminal
   let fit
   let filePanel
+  let canSendMessage = false
+  let initializingChat = false
 
   const send = (message) => window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*')
   const setStatus = (message) => {
@@ -70,6 +74,7 @@
     view.refresh.disabled = true
     try {
       const hostResult = await call('list_hosts')
+      view['initialize-chat'].hidden = hostResult.status !== 'HOST_CHAT_NOT_SAVED'
       const project = document.getElementById('project-name')
       project.hidden = !hostResult.projectName
       project.textContent = hostResult.projectName ? t('Project: {0}', hostResult.projectName) : ''
@@ -91,8 +96,10 @@
       if (!selected) {
         setStatus(hostResult.hosts.length ? 'Select a host or an existing session.' : 'This project has no authorized hosts.')
       }
+      return true
     } catch (error) {
       showError(error)
+      return false
     } finally {
       view.refresh.disabled = false
     }
@@ -161,6 +168,32 @@
   view.hosts.addEventListener('change', () => { view.connect.disabled = !view.hosts.value })
   view.sessions.addEventListener('change', () => selectSession(view.sessions.value))
   view.refresh.addEventListener('click', () => void reload())
+  view['initialize-chat'].addEventListener('click', async () => {
+    if (initializingChat) return
+    if (!canSendMessage) {
+      setStatus('Send “List this project’s authorized SSH hosts” in this chat, then refresh the workbench.')
+      return
+    }
+    initializingChat = true
+    view['initialize-chat'].disabled = true
+    try {
+      const result = await request('ui/message', {
+        role: 'user',
+        content: [{ type: 'text', text: t('List this project’s authorized SSH hosts.') }],
+      }, 5000)
+      if (result?.isError) throw new Error('Chat initialization was rejected')
+      for (let attempt = 0; attempt < 8; attempt++) {
+        if (await reload()) return
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+      }
+      setStatus('The message was sent. Refresh when it appears in the chat.')
+    } catch {
+      setStatus('Send “List this project’s authorized SSH hosts” in this chat, then refresh the workbench.')
+    } finally {
+      initializingChat = false
+      view['initialize-chat'].disabled = false
+    }
+  })
   window.addEventListener('ssh-language-change', () => { if (terminal) void reload() })
   view.connect.addEventListener('click', async () => {
     view.connect.disabled = true
@@ -193,6 +226,7 @@
         appInfo: { name: 'SSH Workbench', version: document.querySelector('main').dataset.version },
         appCapabilities: {}, protocolVersion: '2026-01-26',
       })
+      canSendMessage = Boolean(handshake?.hostCapabilities?.message?.text)
       setLanguage(handshake?.hostContext?.locale ?? navigator.language)
       send({ method: 'ui/notifications/initialized' })
       terminal = new window.Terminal({
