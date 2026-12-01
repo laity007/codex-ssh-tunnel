@@ -20,6 +20,12 @@ try {
   transport = await startBrokerTransport(endpoint, key, async (operation, signal) => {
     requests++
     try {
+      if (operation?.method === 'shutdown_local_service') {
+        // The authenticated local controller receives its reply before the pipe closes.
+        setTimeout(() => process.emit('SIGTERM'), 125)
+        return { status: 'STOPPING' }
+      }
+      if (operation?.method === 'ping_local_service') return { status: 'RUNNING' }
       return await handler(operation, signal)
     } finally {
       requests--
@@ -42,6 +48,7 @@ if (transport) {
     await transport.close()
     store.close()
     key.fill(0)
+    if (process.connected) process.disconnect()
   }
   const sweep = setInterval(() => {
     sessions.revalidate()

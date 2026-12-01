@@ -108,8 +108,8 @@ async function awaitTurn(rpc, turnId) {
   throw new Error('The fixture turn did not complete')
 }
 
-test('installed probe resolves persisted app-server threads and checks explicit/model routing',
-  { timeout: 65000 }, async (t) => {
+test('the clean Codex profile completes SSH, SFTP, restart and uninstall',
+  { timeout: 90000 }, async (t) => {
     const scratch = await mkdtemp(join(tmpdir(), 'codex-ssh-host-'))
     const home = join(scratch, 'home')
     const projectA = join(scratch, 'A')
@@ -175,12 +175,19 @@ supports_websockets = false
       CODEX_SSH_TUNNEL_ENABLE_PROBE: '1',
     }
     if (savedHost) env.USERPROFILE = scratch
-    const stage = await run(process.execPath, [
+    const suppliedMarketplace = process.env.CODEX_SSH_TUNNEL_TEST_MARKETPLACE
+    const marketplace = suppliedMarketplace || (await run(process.execPath, [
       resolve(repo, 'scripts', 'stage-plugin.mjs'), join(scratch, 'marketplaces'),
-    ], { windowsHide: true })
-    const marketplace = stage.stdout.trim()
-    await run(codex, ['plugin', 'marketplace', 'add', marketplace], { env, windowsHide: true })
-    await run(codex, ['plugin', 'add', 'codex-ssh-tunnel@codex-ssh-tunnel-local'], { env, windowsHide: true })
+    ], { windowsHide: true })).stdout.trim()
+    const windowsPowerShell = process.platform === 'win32'
+      ? join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') : null
+    if (windowsPowerShell) {
+      await run(windowsPowerShell, ['-NoProfile', '-NonInteractive', '-File', join(marketplace, 'Install-Windows.ps1'),
+        '-CodexExecutable', codex], { env, windowsHide: true })
+    } else {
+      await run(codex, ['plugin', 'marketplace', 'add', marketplace], { env, windowsHide: true })
+      await run(codex, ['plugin', 'add', 'codex-ssh-tunnel@codex-ssh-tunnel-local'], { env, windowsHide: true })
+    }
     const startService = async () => {
       const serviceProgram = join(marketplace, 'plugins', 'codex-ssh-tunnel', 'core', 'broker-service.mjs')
       service = fork(serviceProgram, [], { env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
@@ -353,5 +360,18 @@ supports_websockets = false
       const persisted = data(await call(threadC, 'list_hosts'))
       assert.equal(persisted.hosts[0].id, savedHost)
       assert.equal(persisted.hosts[0].trusted, true)
+      const shutdownSession = data(await call(threadC, 'create_session', { hostId: savedHost }))
+      assert.equal(shutdownSession.state, 'connected')
+      child.stdin.end()
+      await exit
+      await run(windowsPowerShell, ['-NoProfile', '-NonInteractive', '-File', join(marketplace, 'Uninstall-Windows.ps1'),
+        '-CodexExecutable', codex], { env, windowsHide: true })
+      const [brokerCode] = await serviceExit
+      assert.equal(brokerCode, 0, 'Uninstall must stop the active local service')
+      const installed = await run(codex, ['plugin', 'marketplace', 'list', '--json'], { env, windowsHide: true })
+      assert.equal(JSON.parse(installed.stdout).marketplaces.some(({ name }) => name === 'codex-ssh-tunnel-local'), false)
+      const local = new HostStore(join(scratch, 'AppData', 'Local', 'codex-ssh-tunnel', 'hosts.sqlite'), { readOnly: true })
+      try { assert.equal(local.listHosts(projectA)[0].trusted, true) }
+      finally { local.close() }
     }
   })

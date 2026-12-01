@@ -12,6 +12,7 @@ const mimeType = 'text/html;profile=mcp-app'
 const resource = { uri: resourceUri, name: 'SSH Workbench Probe', mimeType }
 const terminalResource = { uri: terminalUri, name: 'SSH Workbench', mimeType }
 const html = await readFile(new URL('./workbench.html', import.meta.url), 'utf8')
+const { version: pluginVersion } = JSON.parse(await readFile(new URL('../.codex-plugin/plugin.json', import.meta.url), 'utf8'))
 const broker = new BrokerClient()
 const activeRequests = new Map()
 const probeEnabled = process.env.CODEX_SSH_TUNNEL_ENABLE_PROBE === '1'
@@ -118,7 +119,7 @@ async function dispatch(message, signal) {
     case 'initialize':
       clientAdvertisesRoots = Object.hasOwn(params?.capabilities ?? {}, 'roots')
       return { protocolVersion: '2025-11-25', capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'codex-ssh-tunnel', version: '0.4.0' } }
+        serverInfo: { name: 'codex-ssh-tunnel', version: pluginVersion } }
     case 'ping':
       return {}
     case 'tools/list':

@@ -1,0 +1,51 @@
+# Codex SSH Tunnel for Windows
+
+This package adds a project-scoped SSH workbench to Codex. The side tab has a shared xterm terminal and local/remote file panes. A separate Windows manager controls saved hosts, credentials and project access.
+
+## Install
+
+Install Node.js 22.13 or newer and make `node.exe` available on the Windows PATH used to start Codex Desktop. Use a Codex CLI build with local marketplace support and sign in to Desktop. Extract the entire ZIP into a Windows user folder you plan to keep.
+
+In the extracted directory, run these commands in PowerShell.
+
+```powershell
+& .\Install-Windows.ps1
+& .\Open-Manager.ps1
+```
+
+If the Desktop-bundled Codex CLI is outside PATH, pass its absolute path to both scripts with `-CodexExecutable`. `Open-Manager.ps1 -Language zh` selects Chinese. The workbench supports English and Chinese and offers a language control.
+
+## Grant access and connect
+
+1. In the local manager, create a host using its direct address, port and SSH user. Choose a key file or enter a password. A key passphrase is stored with Windows DPAPI for the current account. Basic OpenSSH configuration can be previewed before copying its fields to the form.
+2. Choose the project folder that you opened in Codex and grant it access. The first test connection reports the host fingerprint. Verify it against a trusted source and approve it in the manager. Run the connection test again.
+3. In a new chat inside that project, use the side pane's new-tab menu to open **SSH Workbench**. Choose a host and connect. Select **Terminal** for the shared shell or **Files** for SFTP.
+4. In **Files**, select a local or remote file. Use the corresponding transfer button or drag to the opposite pane. Confirm the displayed destination. The workbench reports transferred bytes and offers cancellation.
+5. In the same chat you can ask Codex to list the project's SSH hosts or use an approved SSH session. A different project uses its own grants. Revoke an existing grant from the manager to close its sessions and cancel active operations.
+
+## Troubleshoot
+
+| Symptom | Action |
+|---|---|
+| Workbench is missing | Open a new local project chat and check the side-pane new-tab menu. Verify the marketplace registration and Node PATH. Existing chats can retain a prior tool catalog or tab. |
+| The project has no authorized hosts | Check the actual project folder in Codex and the matching grant in the Windows manager. A separate worktree has its own grant. |
+| The host fingerprint changed | Verify the new fingerprint independently and review the pending entry in the manager before connecting. |
+| The SSH service restarted | Open a new SSH session. Hosts, trust and grants persist. SSH sessions and transient transfer progress are held in the running service. |
+| A download failed | The original target is preserved on failure or cancellation. Abrupt process termination can leave a temporary `.codex-ssh-*.part` in its destination folder. Review these files with the plugin stopped before removing one. |
+| An upload failed | Check the remote destination before retrying. A partial remote result may exist. |
+
+## Upgrade and uninstall
+
+Close any workbench tabs and finish transfers before upgrading. If needed, close the manager and save a copy of the local `hosts.sqlite` file while the SSH service is stopped. Keep backups on the same account and device for the stored DPAPI credentials.
+
+Extract the new package to a new directory and run its installer. If the previous registration points to a different directory, the installer updates that registration. Keep the old directory until the new install is confirmed. To roll back, reinstall from the old package and use the matching database backup if the schema changed.
+
+```powershell
+& .\Uninstall-Windows.ps1
+```
+
+The script stops the local SSH service, removes the Codex plugin, and unregisters its marketplace. The extracted distribution and the local host data remain available to the user. The local database is stored under the account's `AppData\Local\codex-ssh-tunnel` directory. If you want to erase the saved hosts, grants, and encrypted credentials, remove that data separately after making any needed backup. Private keys are stored as file references and remain wherever you originally saved them.
+
+## Candidate compatibility
+
+The tested automated environment is Windows 10 19045, Codex CLI 0.171.0-alpha.13.2 and Node.js 24.22.3. The suite installs into a temporary Codex configuration and exercises authorization, SSH terminal, SFTP and uninstall against a loopback SSH server. The package contains its JavaScript dependencies and license notices. The optional ssh2 CPU-detection addon is excluded. The project tracks real Codex Desktop acceptance and independent Linux/OpenSSH certification separately in the release record.
