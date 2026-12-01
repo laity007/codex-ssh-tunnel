@@ -19,6 +19,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Failed to read Codex marketplace configuration
 $previous = ($marketplaces | ConvertFrom-Json).marketplaces | Where-Object name -eq $marketplace
 $moved = $previous -and [IO.Path]::GetFullPath($previous.root) -ne $root
 if ($moved) {
+    $serviceStopper = Join-Path $root 'plugins\codex-ssh-tunnel\core\stop-broker.mjs'
+    & $node $serviceStopper
+    if ($LASTEXITCODE -ne 0) { throw 'Could not stop the existing SSH service before replacing the plugin.' }
     & $CodexExecutable plugin marketplace remove $marketplace
     if ($LASTEXITCODE -ne 0) { throw 'Failed to replace the existing codex-ssh-tunnel marketplace.' }
 }

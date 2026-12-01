@@ -1,6 +1,6 @@
 # Windows release candidate
 
-The local candidate is **1.0.0-rc.8**. See the [Windows user guide](windows-user-guide.md) for installation, host setup, recovery, upgrade and uninstall. The Windows ZIP contains its dependency inventory, license files, upstream attribution and three local setup scripts.
+The local candidate is **1.0.0-rc.9**. See the [Windows user guide](windows-user-guide.md) for installation, host setup, recovery, upgrade and uninstall. The Windows ZIP contains its dependency inventory, license files, upstream attribution and three local setup scripts.
 
 ## Build and verify
 
@@ -9,12 +9,12 @@ npm ci --ignore-scripts
 powershell.exe -NoProfile -File .\scripts\Package-Windows.ps1
 ```
 
-Run `npm test` to verify from source. To verify a specific archive, extract it, set the task-scoped `CODEX_SSH_TUNNEL_TEST_MARKETPLACE` environment variable to its expanded directory, and run `npm test`. The integration test uses that directory as its marketplace. It starts an isolated Codex App Server with a temporary Codex home and separate local account data paths.
+Run `npm test` to verify from source. To verify a specific archive, extract it, set the task-scoped `CODEX_SSH_TUNNEL_TEST_MARKETPLACE` environment variable to its expanded directory, and run `npm test`. On Windows, set `CODEX_SSH_TUNNEL_TEST_PREVIOUS_MARKETPLACE` to an extracted previous release to test that exact version during upgrade and rollback. Otherwise, the suite generates an older-version fixture. The integration test starts an isolated Codex App Server with a temporary Codex home and separate local account data paths.
 
 The archived Windows candidate has SHA-256:
 
 ```text
-851dd58fb7d2e4311a66f546219f505af5ea4024a96e80576a0b30fba11e0828
+f8a1e0af4e4eec145ff81a823bc088957400e66aca4d695e1ca94eb8bc9bca41
 ```
 
 ## Release checks
@@ -22,6 +22,7 @@ The archived Windows candidate has SHA-256:
 | Scope | Evidence |
 |---|---|
 | Windows 10 19045, Node.js 24.22.3, Codex CLI 0.171.0-alpha.13.2 | 20 tests pass using the expanded candidate. The actual installer and uninstaller run in the isolated user configuration. The test verifies SSH, SFTP, authorization, project switching, shared PTY, host and service restarts and preserved authorization data after uninstall. |
+| Windows package upgrade and rollback | The real `rc.8` and `rc.9` archives were installed in the same isolated Codex profile. Upgrade stopped the running broker, and Codex loaded the `rc.9` workbench. Rollback loaded the `rc.8` workbench. Both versions reconnected to the saved host using its existing grant and trusted fingerprint. Restoring a stopped-service database backup recovered the removed grant and preserved the DPAPI-protected broker key. |
 | Windows Server 2022 CI | 20 tests passed, with one Linux-only test skipped. The hosted runner reproduced a Windows PowerShell `Add-Type` stall in a Codex MCP process. Direct loading of the same .NET Framework system assembly restored the DPAPI operation and the entire isolated package test. [Passing run](https://github.com/laity007/codex-ssh-tunnel/actions/runs/46654564957) |
 | Archive contents | Marketplace, plugin and MCP manifests verified. Seven locked runtime dependencies and their license files retained. Optional CPU detection and vendored test fixtures excluded. Archive checks reject database, credential and private-key file names. The dependency audit reported zero known findings at build time. |
 | Real Codex Desktop 26.1120.6357.0 | M0 verified the sidebar and project isolation. rc.4 established an SSH session in a saved Desktop chat after the fixture was restarted. The operator confirmed that the chat model read the same terminal marker and the native upload appeared in the remote pane. Native Windows IME composed `输入法验收`, which the broker received with the Enter byte. The fixture echoed a bare carriage return. The fixture now uses CRLF for Enter, and the protocol regression checks both raw PTY input and the resulting echo. A separate test file uploaded through the same project broker and downloaded in the native Files pane matched the original SHA-256. Full clean-profile Desktop installation and removal remain an independent check. |

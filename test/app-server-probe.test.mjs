@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict'
 import { execFile, fork, spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { copyFile, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { loadBrokerKey } from '../plugins/codex-ssh-tunnel/core/broker-config.mjs'
 import { HostStore } from '../plugins/codex-ssh-tunnel/core/host-store.mjs'
 import { openAuthorizedConnection } from '../plugins/codex-ssh-tunnel/core/ssh-connection.mjs'
 import { newFixtureKey, startLoopbackSsh } from './fixtures/loopback-ssh.mjs'
@@ -18,6 +20,7 @@ const codex = process.env.CODEX_SSH_TUNNEL_PROBE_CODEX || 'codex'
 const repo = dirname(dirname(fileURLToPath(import.meta.url)))
 const run = promisify(execFile)
 const serverName = 'codex_ssh_tunnel'
+const marketplaceName = 'codex-ssh-tunnel-local'
 const marker = 'M0_PROJECT_A_SESSION'
 const sessionId = 'm0-demo-session'
 const workbenchURI = 'ui://codex-ssh-tunnel/m0-workbench'
@@ -108,7 +111,7 @@ async function awaitTurn(rpc, turnId) {
   throw new Error('The fixture turn did not complete')
 }
 
-test('the clean Codex profile completes SSH, SFTP, restart and uninstall',
+test('the clean Codex profile completes SSH, SFTP, upgrade, rollback and uninstall',
   { timeout: 120000 }, async (t) => {
     const scratch = await realpath(await mkdtemp(join(tmpdir(), 'codex-ssh-host-')))
     const home = join(scratch, 'home')
@@ -182,15 +185,30 @@ supports_websockets = false
     ], { windowsHide: true })).stdout.trim()
     const windowsPowerShell = process.platform === 'win32'
       ? join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') : null
+    const pluginManifest = (root) => join(root, 'plugins', 'codex-ssh-tunnel', '.codex-plugin', 'plugin.json')
+    const runSetup = (root, name) => run(windowsPowerShell, ['-NoProfile', '-NonInteractive', '-File',
+      join(root, name), '-CodexExecutable', codex], { env, windowsHide: true })
+    const registeredMarketplace = async () => {
+      const result = await run(codex, ['plugin', 'marketplace', 'list', '--json'], { env, windowsHide: true })
+      return JSON.parse(result.stdout).marketplaces.find(({ name }) => name === marketplaceName)
+    }
+    let previousMarketplace
     if (windowsPowerShell) {
-      await run(windowsPowerShell, ['-NoProfile', '-NonInteractive', '-File', join(marketplace, 'Install-Windows.ps1'),
-        '-CodexExecutable', codex], { env, windowsHide: true })
+      previousMarketplace = process.env.CODEX_SSH_TUNNEL_TEST_PREVIOUS_MARKETPLACE
+      if (!previousMarketplace) {
+        previousMarketplace = join(scratch, 'previous-marketplace')
+        await cp(marketplace, previousMarketplace, { recursive: true })
+        const previousManifestPath = pluginManifest(previousMarketplace)
+        const manifest = JSON.parse(await readFile(previousManifestPath, 'utf8'))
+        await writeFile(previousManifestPath, JSON.stringify({ ...manifest, version: '0.0.0-test' }))
+      }
+      await runSetup(previousMarketplace, 'Install-Windows.ps1')
     } else {
       await run(codex, ['plugin', 'marketplace', 'add', marketplace], { env, windowsHide: true })
       await run(codex, ['plugin', 'add', 'codex-ssh-tunnel@codex-ssh-tunnel-local'], { env, windowsHide: true })
     }
-    const startService = async () => {
-      const serviceProgram = join(marketplace, 'plugins', 'codex-ssh-tunnel', 'core', 'broker-service.mjs')
+    const startService = async (root = previousMarketplace) => {
+      const serviceProgram = join(root, 'plugins', 'codex-ssh-tunnel', 'core', 'broker-service.mjs')
       service = fork(serviceProgram, [], { env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
       serviceExit = once(service, 'exit')
       const ready = await Promise.race([
@@ -371,14 +389,45 @@ supports_websockets = false
       assert.equal(shutdownSession.state, 'connected')
       child.stdin.end()
       await exit
-      await run(windowsPowerShell, ['-NoProfile', '-NonInteractive', '-File', join(marketplace, 'Uninstall-Windows.ps1'),
-        '-CodexExecutable', codex], { env, windowsHide: true })
+      for (const target of [marketplace, previousMarketplace]) {
+        if (target === previousMarketplace) await runSetup(marketplace, 'Uninstall-Windows.ps1')
+        await runSetup(target, 'Install-Windows.ps1')
+        const stopped = await Promise.race([serviceExit, delay(5000, [], { ref: false })])
+        assert.equal(stopped[0], 0, 'Replacing the package must stop the previous broker')
+        assert.equal(await realpath((await registeredMarketplace()).root), await realpath(target))
+        await startService(target)
+        await startApp()
+        await requireResult('thread/resume', { threadId: threadC, cwd: projectA })
+        const expected = JSON.parse(await readFile(pluginManifest(target), 'utf8')).version
+        const workbench = await requireResult('mcpServer/resource/read', {
+          threadId: threadC, server: serverName, uri: 'ui://codex-ssh-tunnel/workbench',
+        })
+        assert.ok(workbench.contents[0].text.includes('data-version="' + expected + '"'))
+        assert.deepEqual(data(await call(threadC, 'list_sessions')), { sessions: [] })
+        assert.deepEqual(data(await call(threadC, 'list_hosts')).hosts, persisted.hosts)
+        assert.equal(data(await call(threadC, 'create_session', { hostId: savedHost })).state, 'connected')
+        child.stdin.end()
+        await exit
+      }
+      await runSetup(previousMarketplace, 'Uninstall-Windows.ps1')
       const [brokerCode] = await serviceExit
       assert.equal(brokerCode, 0, 'Uninstall must stop the active local service')
-      const installed = await run(codex, ['plugin', 'marketplace', 'list', '--json'], { env, windowsHide: true })
-      assert.equal(JSON.parse(installed.stdout).marketplaces.some(({ name }) => name === 'codex-ssh-tunnel-local'), false)
-      const local = new HostStore(join(scratch, 'AppData', 'Local', 'codex-ssh-tunnel', 'hosts.sqlite'), { readOnly: true })
-      try { assert.equal(local.listHosts(projectA)[0].trusted, true) }
-      finally { local.close() }
+      assert.equal(await registeredMarketplace(), undefined)
+      const database = join(scratch, 'AppData', 'Local', 'codex-ssh-tunnel', 'hosts.sqlite')
+      const backup = join(scratch, 'hosts-backup.sqlite')
+      const brokerKey = await loadBrokerKey(database)
+      await copyFile(database, backup)
+      const local = new HostStore(database)
+      try {
+        assert.deepEqual(local.listHosts(projectA), persisted.hosts)
+        assert.equal(local.revoke(projectA, savedHost), true)
+        assert.deepEqual(local.listHosts(projectA), [])
+      } finally { local.close() }
+      await copyFile(backup, database)
+      const restored = new HostStore(database, { readOnly: true })
+      try {
+        assert.deepEqual(restored.listHosts(projectA), persisted.hosts)
+        assert.ok((await loadBrokerKey(database)).equals(brokerKey), 'Backup must retain the DPAPI-protected broker key')
+      } finally { restored.close() }
     }
   })

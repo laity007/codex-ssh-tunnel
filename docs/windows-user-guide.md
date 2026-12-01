@@ -37,9 +37,15 @@ If the Desktop-bundled Codex CLI is outside PATH, pass its absolute path to both
 
 ## Upgrade and uninstall
 
-Close any workbench tabs and finish transfers before upgrading. If needed, close the manager and save a copy of the local `hosts.sqlite` file while the SSH service is stopped. Keep backups on the same account and device for the stored DPAPI credentials.
+Finish transfers and quit Codex Desktop and the local SSH manager before upgrading. The installer stops the old local SSH service when switching package directories. Start a new SSH session after reopening Codex.
 
-Extract the new package to a new directory and run its installer. If the previous registration points to a different directory, the installer updates that registration. Keep the old directory until the new install is confirmed. To roll back, reinstall from the old package and use the matching database backup if the schema changed.
+Extract the new package to a new directory and run its installer. Keep the old directory until the new install is confirmed. To roll back, quit Codex Desktop and the manager again, run `Uninstall-Windows.ps1` from the newer package, then run `Install-Windows.ps1` from the previous one. Use the database backup for that version if the schema changed.
+
+To back up the database, quit Codex Desktop and the manager, then run the command below from the extracted package. Once the service stops, copy `%USERPROFILE%\AppData\Local\codex-ssh-tunnel\hosts.sqlite` to a backup folder. To restore it, stop the service again, keep a copy of the current database, then replace it with the matching backup. Keep backups on the same Windows account and device for DPAPI credentials.
+
+```powershell
+node.exe .\plugins\codex-ssh-tunnel\core\stop-broker.mjs
+```
 
 ```powershell
 & .\Uninstall-Windows.ps1
