@@ -81,6 +81,19 @@ export class HostStore {
     return this.db.prepare("SELECT value FROM settings WHERE name = 'codexExecutable'").get()?.value
   }
 
+  getBrokerKey() {
+    const row = this.db.prepare("SELECT value FROM settings WHERE name = 'brokerKey'").get()
+    return row && Buffer.from(row.value, 'base64')
+  }
+
+  initializeBrokerKey(protectedKey) {
+    this.db.prepare(`
+      INSERT INTO settings (name, value) VALUES ('brokerKey', ?)
+      ON CONFLICT(name) DO NOTHING
+    `).run(Buffer.from(protectedKey).toString('base64'))
+    return this.getBrokerKey()
+  }
+
   setCodexExecutable(path) {
     if (typeof path !== 'string' || !isAbsolute(path)) throw new TypeError('Expected an absolute Codex path')
     this.db.prepare(`

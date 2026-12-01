@@ -14,6 +14,7 @@ export async function startLoopbackSsh({ hostKey = key, port = 0, privateKey } =
   const marker = 'M0_LOOPBACK_SSH'
   const allowedKey = privateKey && utils.parseKey(privateKey)
   const clients = new Set()
+  const terminalEvents = []
   let authenticationAttempts = 0
   const server = new Server({ hostKeys: [hostKey] }, (client) => {
     clients.add(client)
@@ -34,14 +35,35 @@ export async function startLoopbackSsh({ hostKey = key, port = 0, privateKey } =
     })
     client.once('ready', () => {
       client.on('session', (accept) => {
-        accept().on('exec', (acceptExec, rejectExec, info) => {
-          if (info.command !== 'fixture-marker') {
+        const session = accept()
+        session.on('pty', (acceptPty, rejectPty, dimensions) => {
+          terminalEvents.push({ event: 'pty', dimensions })
+          acceptPty?.()
+        })
+        session.on('window-change', (acceptWindow, rejectWindow, dimensions) => {
+          terminalEvents.push({ event: 'resize', dimensions })
+          acceptWindow?.()
+        })
+        session.on('shell', (acceptShell) => {
+          const stream = acceptShell()
+          const message = Buffer.from('共享终端\r\n')
+          stream.write(message.subarray(0, 2))
+          stream.write(message.subarray(2))
+          stream.on('data', (input) => {
+            terminalEvents.push({ event: 'input', input: Buffer.from(input) })
+            stream.write(input)
+          })
+        })
+        session.on('exec', (acceptExec, rejectExec, info) => {
+          if (!['fixture-marker', 'fixture-fail', 'fixture-signal', 'fixture-wait'].includes(info.command)) {
             rejectExec()
             return
           }
           const stream = acceptExec()
+          if (info.command === 'fixture-wait') return
           stream.write(marker + '\n')
-          stream.exit(0)
+          if (info.command === 'fixture-fail') stream.stderr.write('fixture diagnostic\n')
+          stream.exit(info.command === 'fixture-fail' ? 23 : info.command === 'fixture-signal' ? 'TERM' : 0)
           stream.end()
         })
       })
@@ -52,6 +74,10 @@ export async function startLoopbackSsh({ hostKey = key, port = 0, privateKey } =
   return {
     host, port: server.address().port, username, password, marker,
     get authenticationAttempts() { return authenticationAttempts },
+    terminalEvents,
+    disconnect() {
+      for (const client of clients) client.end()
+    },
     async close() {
       for (const client of clients) client.end()
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))

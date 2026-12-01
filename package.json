@@ -1,12 +1,19 @@
 {
   "name": "codex-ssh-tunnel",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "probe:prepare": "node scripts/prepare-desktop-probe.mjs"
+    "probe:prepare": "node scripts/prepare-desktop-probe.mjs",
+    "stage": "node scripts/stage-plugin.mjs"
   },
-  "devDependencies": { "ssh2": "1.17.0" }
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "ssh2": "1.17.0"
+  }
 }

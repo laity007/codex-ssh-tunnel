@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSH Workbench</title>
+<!-- XTERM_STYLES -->
+<style>
+  :root {
+    color-scheme: light dark;
+    font: 14px/1.45 system-ui, sans-serif;
+    --border: light-dark(#d7dce3, #394452);
+    --quiet: light-dark(#465368, #acb7c6);
+    --panel: light-dark(#f3f5f9, #1c2632);
+  }
+  body { margin: 0; color: CanvasText; background: Canvas; }
+  main { padding: 16px; }
+  h1 { margin: 0 0 12px; font-size: 18px; font-weight: 650; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; column-gap: 12px; }
+  .inputs { display: flex; flex-wrap: wrap; align-items: end; gap: 9px; }
+  label { display: grid; gap: 3px; min-width: 118px; flex: 1; }
+  select, button {
+    border: 1px solid var(--border); border-radius: 6px; min-height: 34px;
+    background: var(--panel); color: CanvasText; font: inherit; padding: 3px 8px;
+  }
+  select { max-width: min(100%, 360px); }
+  button:enabled { cursor: pointer; }
+  button:disabled, select:disabled { opacity: 0.55; }
+  output { display: block; min-height: 24px; padding: 9px 1px 6px; color: var(--quiet); }
+  #terminal { background: #10151e; border: 1px solid var(--border); border-radius: 7px;
+    box-sizing: border-box; height: clamp(220px, 55vh, 680px); padding: 7px; }
+  @media (max-width: 370px) { main { padding: 10px; } }
+</style>
+<main>
+  <header>
+    <h1>SSH Workbench</h1>
+    <button id="refresh" type="button" disabled>Refresh</button>
+  </header>
+  <div class="inputs">
+    <label>Host<select id="hosts" disabled></select></label>
+    <label>Session<select id="sessions" disabled></select></label>
+    <button id="connect" type="button" disabled>Connect</button>
+    <button id="close" type="button" disabled>Close session</button>
+  </div>
+  <output id="status" aria-live="polite">Connecting to Codex…</output>
+  <section id="terminal" aria-label="Shared SSH terminal"></section>
+</main>
+<!-- WORKBENCH_SCRIPTS -->
+</html>

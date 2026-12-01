@@ -1,13 +1,30 @@
 import { readFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
+import { BrokerClient } from '../core/broker-client.mjs'
+import { hostThreadId } from '../core/codex-context.mjs'
+import { acceptsArguments, sessionTools } from '../core/session-tools.mjs'
 import { demoSessionId, projectContext } from './context.mjs'
 
 const resourceUri = 'ui://codex-ssh-tunnel/m0-workbench'
+const terminalUri = 'ui://codex-ssh-tunnel/workbench'
 const mimeType = 'text/html;profile=mcp-app'
 const resource = { uri: resourceUri, name: 'SSH Workbench Probe', mimeType }
+const terminalResource = { uri: terminalUri, name: 'SSH Workbench', mimeType }
 const html = await readFile(new URL('./workbench.html', import.meta.url), 'utf8')
+const broker = new BrokerClient()
+const activeRequests = new Map()
 const emptyInput = { type: 'object', properties: {}, additionalProperties: false }
 const tools = [
+  {
+    name: 'open_ssh_workbench',
+    title: 'SSH Workbench',
+    description: 'Open the project SSH workbench and shared terminal beside this conversation.',
+    inputSchema: emptyInput,
+    _meta: {
+      ui: { resourceUri: terminalUri },
+      'openai/ui': { entrypoints: [{ type: 'thread' }] },
+    },
+  },
   {
     name: 'list_hosts',
     title: 'List project SSH hosts',
@@ -39,24 +56,30 @@ const tools = [
       'openai/ui': { entrypoints: [{ type: 'thread' }] },
     },
   },
-].map((tool) => ({ ...tool, annotations: { readOnlyHint: true, openWorldHint: false } }))
+].map((tool) => ({ ...tool, annotations: { readOnlyHint: true, openWorldHint: false } })).concat(sessionTools)
+const remote = new Set(sessionTools.map(({ name }) => name))
 
 let clientAdvertisesRoots = false
+let terminalHtml
 
-async function callTool(params) {
+async function callTool(params, signal) {
   const name = params?.name
   const tool = tools.find((candidate) => candidate.name === name)
   const args = params?.arguments ?? {}
-  if (!tool || !args || typeof args !== 'object' || Array.isArray(args)) return null
-  const keys = Object.keys(args)
-  if (name === 'read_demo_session') {
-    if (keys.length !== 1 || typeof args.sessionId !== 'string') return null
-  } else if (keys.length) {
-    return null
-  }
+  if (!tool || !acceptsArguments(tool, args)) return null
 
   let result
-  if (name === 'list_hosts') {
+  if (name === 'open_ssh_workbench') {
+    result = { status: 'WORKBENCH_READY' }
+  } else if (remote.has(name)) {
+    const threadId = hostThreadId(params._meta)
+    if (!threadId) return toolError('HOST_THREAD_MISSING')
+    try {
+      result = await broker.call({ method: name, threadId, args }, signal)
+    } catch (error) {
+      return toolError(signal.aborted ? 'SSH_OPERATION_CANCELLED' : error.code)
+    }
+  } else if (name === 'list_hosts') {
     const { listProjectHosts } = await import('../core/host-tools.mjs')
     result = await listProjectHosts(params._meta)
   } else {
@@ -78,25 +101,36 @@ async function callTool(params) {
   return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] }
 }
 
-async function dispatch(message) {
+function toolError(code) {
+  const status = /^[A-Z][A-Z0-9_]{3,60}$/.test(code ?? '') ? code : 'SSH_OPERATION_FAILED'
+  return { isError: true, structuredContent: { status }, content: [{ type: 'text', text: status }] }
+}
+
+async function dispatch(message, signal) {
   const params = message.params
   switch (message.method) {
     case 'initialize':
       clientAdvertisesRoots = Object.hasOwn(params?.capabilities ?? {}, 'roots')
       return { protocolVersion: '2025-11-25', capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'codex-ssh-tunnel', version: '0.2.0' } }
+        serverInfo: { name: 'codex-ssh-tunnel', version: '0.3.0' } }
     case 'ping':
       return {}
     case 'tools/list':
       return { tools }
     case 'resources/list':
-      return { resources: [resource] }
+      return { resources: [resource, terminalResource] }
     case 'resources/templates/list':
       return { resourceTemplates: [] }
     case 'resources/read':
-      return params?.uri === resourceUri ? { contents: [{ ...resource, text: html }] } : null
+      if (params?.uri === resourceUri) return { contents: [{ ...resource, text: html }] }
+      if (params?.uri === terminalUri) {
+        const { renderWorkbench } = await import('../workbench/resource.mjs')
+        terminalHtml ??= await renderWorkbench()
+        return { contents: [{ ...terminalResource, text: terminalHtml }] }
+      }
+      return null
     case 'tools/call':
-      return await callTool(params)
+      return await callTool(params, signal)
     default:
       return undefined
   }
@@ -107,15 +141,23 @@ function write(message) {
 }
 
 async function handle(message) {
+  if (message?.method === 'notifications/cancelled') {
+    activeRequests.get(message.params?.requestId)?.abort()
+    return
+  }
   if (message?.id === undefined) return
   const { id } = message
+  const controller = new AbortController()
+  activeRequests.set(id, controller)
   try {
-    const result = await dispatch(message)
+    const result = await dispatch(message, controller.signal)
     if (result === undefined) write({ id, error: { code: -32601, message: 'Method not found' } })
     else if (result === null) write({ id, error: { code: -32602, message: 'Invalid probe request' } })
     else write({ id, result })
   } catch {
     write({ id, error: { code: -32603, message: 'Probe failed' } })
+  } finally {
+    activeRequests.delete(id)
   }
 }
 
@@ -126,3 +168,4 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
     write({ id: null, error: { code: -32700, message: 'Invalid JSON' } })
   }
 }
+for (const controller of activeRequests.values()) controller.abort()

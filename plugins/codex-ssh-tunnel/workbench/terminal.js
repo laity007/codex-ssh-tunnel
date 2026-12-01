@@ -1,0 +1,218 @@
+(() => {
+  const view = Object.fromEntries(
+    ['hosts', 'sessions', 'connect', 'close', 'refresh', 'status', 'terminal']
+      .map((name) => [name, document.getElementById(name)]))
+  const messages = {
+    HOST_LIBRARY_UNAVAILABLE: 'Open the local SSH manager to save a host and grant this project access.',
+    HOST_PROJECT_UNAVAILABLE: 'Open a saved local Codex project chat, then refresh.',
+    HOST_KEY_UNCONFIRMED: 'Open the local SSH manager to verify the host fingerprint.',
+    HOST_KEY_CHANGED: 'The host key changed. Review it in the local SSH manager.',
+    HOST_NOT_AUTHORIZED: 'This project cannot access the selected host.',
+    SSH_SESSION_NOT_FOUND: 'The session has closed or access changed.',
+    SSH_TERMINAL_EXITED: 'The remote shell exited. Open another session to start a shell.',
+    BROKER_STARTUP_FAILED: 'The local SSH service did not start. Check the plugin installation.',
+  }
+  const pending = new Map()
+  let rpcId = 0
+  let selected = null
+  let pollTimer
+  let resizeTimer
+  let inputTail = Promise.resolve()
+  let terminal
+  let fit
+
+  const send = (message) => window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*')
+  const setStatus = (message) => {
+    if (view.status.textContent !== message) view.status.textContent = message
+  }
+  const showError = (error) => setStatus(messages[error.message] || error.message)
+
+  window.addEventListener('message', ({ data, source }) => {
+    if (source !== window.parent || data?.jsonrpc !== '2.0') return
+    pending.get(data.id)?.(data)
+  })
+
+  function request(method, params, timeout = 20000) {
+    const id = ++rpcId
+    return new Promise((resolve, reject) => {
+      const finish = (response) => {
+        clearTimeout(watch)
+        pending.delete(id)
+        if (response?.error || !response) reject(new Error('The chat host did not complete the request.'))
+        else resolve(response.result)
+      }
+      const watch = setTimeout(() => finish(), timeout)
+      pending.set(id, finish)
+      send({ id, method, params })
+    })
+  }
+
+  async function call(name, args = {}) {
+    const result = await request('tools/call', { name, arguments: args })
+    if (result?.isError || !result?.structuredContent) {
+      throw new Error(result?.structuredContent?.status || 'The SSH tool did not return data.')
+    }
+    return result.structuredContent
+  }
+
+  function renderOptions(select, items, label, placeholder) {
+    const previous = select.value
+    select.replaceChildren(new Option(placeholder, ''))
+    for (const entry of items) select.add(new Option(label(entry), entry.id))
+    if (items.some(({ id }) => id === previous)) select.value = previous
+    select.disabled = items.length === 0
+  }
+
+  async function reload() {
+    view.refresh.disabled = true
+    try {
+      const hostResult = await call('list_hosts')
+      renderOptions(view.hosts, hostResult.hosts, (host) => host.name + ' · ' + host.host, 'Select a host')
+      view.connect.disabled = !view.hosts.value
+      if (hostResult.status !== 'OK') {
+        selectSession('')
+        renderOptions(view.sessions, [], () => '', 'Select a session')
+        throw new Error(hostResult.status)
+      }
+      const listing = await call('list_sessions')
+      renderOptions(view.sessions, listing.sessions, (a) => a.hostId.slice(0, 8) + ' · ' + a.state, 'Select a session')
+      for (let i = 0; i < listing.sessions.length; i++) {
+        const session = listing.sessions[i]
+        const host = hostResult.hosts.find(({ id }) => id === session.hostId)
+        if (host) view.sessions.options[i + 1].text = host.name + ' · ' + session.state
+      }
+      if (selected && !listing.sessions.some(({ id }) => id === selected.id)) selectSession('')
+      if (!selected) {
+        setStatus(hostResult.hosts.length ? 'Select a host or an existing session.' : 'This project has no authorized hosts.')
+      }
+    } catch (error) {
+      showError(error)
+    } finally {
+      view.refresh.disabled = false
+    }
+  }
+
+  function selectSession(id) {
+    clearTimeout(pollTimer)
+    selected = id ? { id, cursor: 0, generation: undefined } : null
+    view.close.disabled = !selected
+    terminal.reset()
+    if (selected) {
+      fit.fit()
+      terminal.focus()
+      updateSize()
+      void readOutput(selected)
+    }
+  }
+
+  async function readOutput(current) {
+    if (selected !== current) return
+    try {
+      const result = await call('read_session', {
+        sessionId: current.id, cursor: current.cursor, generation: current.generation, maxBytes: 64 * 1024,
+      })
+      if (selected !== current) return
+      if (result.reset) {
+        terminal.reset()
+        terminal.write('[Reconnected. A new shell has started.]\r\n')
+      }
+      if (result.dropped) terminal.write('[Older terminal output was discarded.]\r\n')
+      if (result.text) terminal.write(result.text)
+      current.cursor = result.cursor
+      current.generation = result.generation
+      setStatus(result.terminal === 'exited' ? 'Remote shell exited.' :
+        ({ connected: 'Connected', reconnecting: 'Reconnecting…', disconnected: 'Disconnected' }[result.state] || result.state))
+      if (result.state === 'disconnected' || result.terminal === 'exited') return
+      pollTimer = setTimeout(() => void readOutput(current), result.hasMore ? 0 : 200)
+    } catch (error) {
+      if (selected !== current) return
+      showError(error)
+      if (error.message === 'SSH_SESSION_NOT_FOUND' || error.message === 'HOST_NOT_AUTHORIZED') selectSession('')
+      else pollTimer = setTimeout(() => void readOutput(current), 800)
+    }
+  }
+
+  function updateSize() {
+    clearTimeout(resizeTimer)
+    resizeTimer = setTimeout(() => {
+      fit.fit()
+      if (!selected) return
+      const { id } = selected
+      const { cols, rows } = terminal
+      if (cols < 1 || rows < 1) return
+      const dimensions = cols + 'x' + rows
+      if (selected.dimensions === dimensions) return
+      selected.dimensions = dimensions
+      call('resize_session', { sessionId: id, cols, rows }).catch((error) => {
+        if (selected?.id !== id) return
+        selected.dimensions = undefined
+        if (error.message !== 'SSH_RECONNECTING') showError(error)
+      })
+    }, 150)
+  }
+
+  view.hosts.addEventListener('change', () => { view.connect.disabled = !view.hosts.value })
+  view.sessions.addEventListener('change', () => selectSession(view.sessions.value))
+  view.refresh.addEventListener('click', () => void reload())
+  view.connect.addEventListener('click', async () => {
+    view.connect.disabled = true
+    setStatus('Connecting…')
+    try {
+      const result = await call('create_session', { hostId: view.hosts.value })
+      selectSession(result.id)
+      await reload()
+      view.sessions.value = result.id
+    } catch (error) {
+      showError(error)
+    } finally {
+      view.connect.disabled = !view.hosts.value
+    }
+  })
+  view.close.addEventListener('click', async () => {
+    if (!selected) return
+    try {
+      await call('close_session', { sessionId: selected.id })
+      selectSession('')
+      await reload()
+    } catch (error) {
+      showError(error)
+    }
+  })
+
+  async function initialize() {
+    try {
+      await request('ui/initialize', {
+        appInfo: { name: 'SSH Workbench', version: '0.3.0' },
+        appCapabilities: {}, protocolVersion: '2026-01-26',
+      })
+      send({ method: 'ui/notifications/initialized' })
+      terminal = new window.Terminal({
+        cursorBlink: true, fontFamily: 'Consolas, monospace', fontSize: 13, scrollback: 2000,
+        theme: { background: '#10151e', foreground: '#e7edf5', cursor: '#61ccbe' },
+        allowProposedApi: false,
+      })
+      fit = new window.FitAddon.FitAddon()
+      terminal.loadAddon(fit)
+      terminal.open(view.terminal)
+      terminal.onData((input) => {
+        const current = selected
+        if (!current) return
+        inputTail = inputTail.then(async () => {
+          if (selected !== current) return
+          try {
+            await call('send_input', { sessionId: current.id, input })
+          } catch (error) {
+            showError(error)
+          }
+        })
+      })
+      new ResizeObserver(updateSize).observe(view.terminal)
+      fit.fit()
+      await reload()
+    } catch (error) {
+      showError(error)
+    }
+  }
+
+  void initialize()
+})()

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFile, spawn } from 'node:child_process'
+import { execFile, fork, spawn } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -10,6 +10,8 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { HostStore } from '../plugins/codex-ssh-tunnel/core/host-store.mjs'
+import { openAuthorizedConnection } from '../plugins/codex-ssh-tunnel/core/ssh-connection.mjs'
+import { newFixtureKey, startLoopbackSsh } from './fixtures/loopback-ssh.mjs'
 
 const codex = process.env.CODEX_SSH_TUNNEL_PROBE_CODEX || 'codex'
 const repo = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -114,11 +116,17 @@ test('installed probe resolves persisted app-server threads and checks explicit/
     const configPath = join(scratch, 'fixtures.json')
     let child
     let exit
+    let service
+    let serviceExit
+    let sshFixture
     t.after(async () => {
       if (child) {
         child.kill()
         await exit
       }
+      if (service?.connected) service.disconnect()
+      if (serviceExit) await serviceExit
+      if (sshFixture) await sshFixture.close()
       await rm(scratch, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
     })
     const fixture = await fixtureModel(t)
@@ -127,13 +135,22 @@ test('installed probe resolves persisted app-server threads and checks explicit/
     if (process.platform === 'win32') {
       const localStore = join(scratch, 'AppData', 'Local', 'codex-ssh-tunnel')
       await mkdir(localStore, { recursive: true })
+      const privateKey = newFixtureKey()
+      const identityFile = join(scratch, 'private-key-fixture')
+      await writeFile(identityFile, privateKey)
+      sshFixture = await startLoopbackSsh({ privateKey })
       const database = new HostStore(join(localStore, 'hosts.sqlite'))
       try {
         savedHost = database.saveHost({
-          name: 'Project A host', host: 'demo.invalid', username: 'fixture',
-          identityFile: join(scratch, 'private-key-fixture'),
+          name: 'Project A host', host: sshFixture.host, port: sshFixture.port, username: sshFixture.username,
+          identityFile,
         })
         database.grant(projectA, savedHost)
+        await assert.rejects(() => openAuthorizedConnection({
+          store: database, lease: database.connection(projectA, savedHost),
+        }), { code: 'HOST_KEY_UNCONFIRMED' })
+        const fingerprint = database.pendingFingerprints()[0]
+        database.confirmFingerprint(fingerprint.id, fingerprint.fingerprint)
       } finally {
         database.close()
       }
@@ -154,8 +171,22 @@ supports_websockets = false
 `)
     const env = { ...process.env, CODEX_HOME: home, CODEX_SSH_TUNNEL_PROBE_CONFIG: configPath }
     if (savedHost) env.USERPROFILE = scratch
-    await run(codex, ['plugin', 'marketplace', 'add', resolve(repo)], { env, windowsHide: true })
+    const stage = await run(process.execPath, [
+      resolve(repo, 'scripts', 'stage-plugin.mjs'), join(scratch, 'marketplaces'),
+    ], { windowsHide: true })
+    const marketplace = stage.stdout.trim()
+    await run(codex, ['plugin', 'marketplace', 'add', marketplace], { env, windowsHide: true })
     await run(codex, ['plugin', 'add', 'codex-ssh-tunnel@codex-ssh-tunnel-local'], { env, windowsHide: true })
+    if (savedHost) {
+      const serviceProgram = join(marketplace, 'plugins', 'codex-ssh-tunnel', 'core', 'broker-service.mjs')
+      service = fork(serviceProgram, [], { env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
+      serviceExit = once(service, 'exit')
+      const ready = await Promise.race([
+        once(service, 'message').then(([message]) => message.ready),
+        serviceExit.then(() => false),
+      ])
+      assert.equal(ready, true, 'The packaged broker must initialize')
+    }
     child = spawn(codex, ['app-server', '--enable', 'enable_mcp_apps'], { env, windowsHide: true })
     let stderr = ''
     child.stderr.on('data', (chunk) => {
@@ -202,6 +233,24 @@ supports_websockets = false
       assert.equal(authorized.hosts[0]?.id, savedHost)
       assert.equal(authorized.hosts[0]?.identityFile, undefined)
       assert.deepEqual(data(await call(threadB, 'list_hosts')), { status: 'OK', hosts: [] })
+      const opened = data(await call(threadA, 'create_session', { hostId: savedHost }))
+      assert.equal(opened.state, 'connected')
+      const sessionRef = { sessionId: opened.id }
+      const deniedRead = await call(threadB, 'read_session', sessionRef)
+      assert.equal(deniedRead.result?.structuredContent?.status, 'SSH_SESSION_NOT_FOUND')
+      assert.equal(deniedRead.result?.isError, true)
+      const sent = data(await call(threadA, 'send_input', { ...sessionRef, input: 'M2 shared marker\r' }))
+      assert.equal(sent.acceptedBytes, 17)
+      let output
+      for (let attempt = 0; attempt < 5; attempt++) {
+        output = data(await call(threadA, 'read_session', sessionRef))
+        if (output.text.includes('M2 shared marker')) break
+      }
+      assert.match(output.text, /M2 shared marker\r/)
+      const exec = data(await call(threadA, 'exec', { ...sessionRef, command: 'fixture-fail' }))
+      assert.equal(exec.exitCode, 23)
+      assert.equal(exec.success, false)
+      assert.equal(data(await call(threadA, 'close_session', sessionRef)).closed, true)
     }
     const forgedPath = await call(threadB, 'list_demo_hosts', { projectRoot: projectA })
     assert.ok(forgedPath.error || forgedPath.result?.isError)
@@ -219,7 +268,9 @@ supports_websockets = false
     const advertisedTool = Object.values(catalog.data[0].tools)
       .find(({ name }) => name === 'open_ssh_workbench_probe')
     assert.deepEqual(Object.values(catalog.data[0].tools).map(({ name }) => name).sort(), [
-      'list_demo_hosts', 'list_hosts', 'open_ssh_workbench_probe', 'read_demo_session',
+      'close_session', 'create_session', 'exec', 'list_demo_hosts', 'list_hosts', 'list_sessions',
+      'open_ssh_workbench', 'open_ssh_workbench_probe', 'read_demo_session', 'read_session',
+      'resize_session', 'send_input',
     ])
     assert.equal(advertisedTool._meta.ui.resourceUri, workbenchURI)
     assert.deepEqual(advertisedTool._meta['openai/ui'].entrypoints, [{ type: 'thread' }])
@@ -228,6 +279,11 @@ supports_websockets = false
     })
     assert.equal(resource.contents[0].mimeType, 'text/html;profile=mcp-app')
     assert.match(resource.contents[0].text, /SSH Workbench Probe/)
+    const terminal = await requireResult('mcpServer/resource/read', {
+      threadId: threadA, server: serverName, uri: 'ui://codex-ssh-tunnel/workbench',
+    })
+    assert.match(terminal.contents[0].text, /Shared SSH terminal/)
+    assert.ok(terminal.contents[0].text.length > 300000, 'The packaged workbench includes xterm')
 
     const modelResults = rpc.events.flatMap(({ method, params }) =>
       method === 'item/completed' && params.item.type === 'mcpToolCall' ? [params.item] : [])
