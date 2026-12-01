@@ -4,9 +4,10 @@ import { isAbsolute, join } from 'node:path'
 const limit = 128 * 1024
 
 export class WindowsSecretError extends Error {
-  constructor(code) {
+  constructor(code, diagnostic) {
     super('Windows could not access the protected SSH credential.')
     this.code = code
+    this.diagnostic = diagnostic
   }
 }
 
@@ -31,7 +32,7 @@ async function protect(method, bytes, code) {
     const systemRoot = process.env.SystemRoot
     if (process.platform !== 'win32' || !systemRoot || !isAbsolute(systemRoot) ||
         bytes.length === 0 || bytes.length > limit) {
-      throw new WindowsSecretError(code)
+      throw new WindowsSecretError(code, 'WINDOWS_SECRET_ENVIRONMENT')
     }
     const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     const script = `
@@ -39,38 +40,49 @@ async function protect(method, bytes, code) {
       Add-Type -AssemblyName System.Security
       $bytes = [Convert]::FromBase64String([Console]::In.ReadLine())
       $scope = [System.Security.Cryptography.DataProtectionScope]::CurrentUser
-      $output = [System.Security.Cryptography.ProtectedData]::${method}($bytes, $null, $scope)
+      try {
+        $output = [System.Security.Cryptography.ProtectedData]::${method}($bytes, $null, $scope)
+      } catch {
+        $exception = $_.Exception
+        if ($exception.InnerException) { $exception = $exception.InnerException }
+        [Console]::Error.Write('DPAPI_' + $exception.HResult.ToString('X8'))
+        exit 23
+      }
       [Console]::Write([Convert]::ToBase64String($output))
     `
     const command = Buffer.from(script, 'utf16le').toString('base64')
     return await new Promise((resolve, reject) => {
       const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', command], {
-        stdio: ['pipe', 'pipe', 'ignore'],
+        stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       })
       const timeout = setTimeout(() => {
         child.kill()
-        reject(new WindowsSecretError(code))
+        reject(new WindowsSecretError(code, 'WINDOWS_SECRET_TIMEOUT'))
       }, 8000)
       let result = ''
+      let failure = ''
       child.stdout.setEncoding('utf8')
+      child.stderr.setEncoding('ascii')
+      child.stderr.on('data', (chunk) => { failure = (failure + chunk).slice(-64) })
       child.stdout.on('data', (chunk) => {
         if (result.length + chunk.length > limit * 2) {
           child.kill()
-          reject(new WindowsSecretError(code))
+          reject(new WindowsSecretError(code, 'WINDOWS_SECRET_RESPONSE_LIMIT'))
           return
         }
         result += chunk
       })
       child.once('error', () => {
         clearTimeout(timeout)
-        reject(new WindowsSecretError(code))
+        reject(new WindowsSecretError(code, 'WINDOWS_SECRET_SPAWN'))
       })
-      child.stdin.on('error', () => reject(new WindowsSecretError(code)))
+      child.stdin.on('error', () => reject(new WindowsSecretError(code, 'WINDOWS_SECRET_STDIN')))
       child.once('close', (exitCode) => {
         clearTimeout(timeout)
         if (exitCode !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(result)) {
-          reject(new WindowsSecretError(code))
+          const diagnostic = exitCode === 23 && failure.match(/DPAPI_[0-9A-F]{8}/)?.[0]
+          reject(new WindowsSecretError(code, diagnostic || 'WINDOWS_SECRET_RESPONSE'))
           return
         }
         resolve(Buffer.from(result, 'base64'))

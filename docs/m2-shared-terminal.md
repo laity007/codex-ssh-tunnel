@@ -33,4 +33,4 @@ node scripts/run-desktop-terminal-fixture.mjs "<project-directory>" (Get-Command
 
 ## 验收边界
 
-安装包与隔离 Codex App Server 集成已通过。A 可建立会话、向真实回环 PTY 写入和读回标记，B 无法借用 A 的会话 ID。协议测试覆盖中文分段、空格、回车、Ctrl+C、resize、非零退出、信号、超时、掉线重连和撤权。Chrome 中通过沙盒 iframe 模拟宿主，已观察到 xterm 初始化、连接、键盘输入经桥接发送及回显。真实 Windows Desktop 已从侧边栏打开工作台并建立 SSH 会话，本机服务读到了终端输入的回显。指定标记的模型读取和中文输入法仍需单独留证。
+安装包与隔离 Codex App Server 集成已通过。A 可建立会话、向真实回环 PTY 写入和读回标记，B 无法借用 A 的会话 ID。协议测试覆盖中文分段、空格、回车、Ctrl+C、resize、非零退出、信号、超时、掉线重连和撤权。Chrome 中通过沙盒 iframe 模拟宿主，已观察到 xterm 初始化、连接、键盘输入经桥接发送及回显。真实 Windows Desktop 已从侧边栏打开工作台并建立 SSH 会话，本机服务读到了终端回显。用户确认聊天模型读到了与终端相同的标记。中文输入法实时合成仍单独验收。

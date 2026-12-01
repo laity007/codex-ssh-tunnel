@@ -49,7 +49,9 @@ test('private manager stdio authorizes only the selected project and never retur
   })
   assert.equal(saved.ok, true)
   const hostId = saved.result.id
-  assert.equal((await invoke('grantHost', { hostId, projectRoot: projectA })).ok, true)
+  const grant = await invoke('grantHost', { hostId, projectRoot: projectA })
+  assert.equal(grant.ok, true)
+  assert.equal(grant.result.projectRoot, await canonicalDirectory(projectA))
   assert.deepEqual(await invoke('checkHost', { hostId, projectRoot: projectA }), {
     ok: false, code: 'HOST_KEY_UNCONFIRMED',
   })
@@ -76,11 +78,11 @@ test('private manager stdio authorizes only the selected project and never retur
   assert.deepEqual(await fromProject(projectB), { status: 'OK', hosts: [], projectName: 'B' })
   const store = new HostStore(dbPath, { readOnly: true })
   try {
-    const credentials = store.connection(await canonicalDirectory(projectA), hostId)
+    const credentials = store.connection(grant.result.projectRoot, hostId)
     assert.equal(await new WindowsSecrets().open(credentials.secret), fixture.password)
   } finally {
     store.close()
   }
-  assert.equal((await invoke('revokeHost', { hostId, projectRoot: projectA })).result.revoked, true)
+  assert.equal((await invoke('revokeHost', { hostId, projectRoot: grant.result.projectRoot })).result.revoked, true)
   assert.deepEqual(await fromProject(projectA), { status: 'OK', hosts: [], projectName: 'A' })
 })

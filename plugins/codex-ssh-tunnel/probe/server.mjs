@@ -83,7 +83,8 @@ async function callTool(params, signal) {
     try {
       result = await broker.call({ method: name, threadId, args }, signal)
     } catch (error) {
-      return toolError(signal.aborted ? 'SSH_OPERATION_CANCELLED' : error.code, error.transfer)
+      return toolError(signal.aborted ? 'SSH_OPERATION_CANCELLED' : error.code, error.transfer,
+        probeEnabled ? error.diagnostic : undefined)
     }
   } else if (name === 'list_hosts') {
     const { listProjectHosts } = await import('../core/host-tools.mjs')
@@ -107,9 +108,10 @@ async function callTool(params, signal) {
   return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] }
 }
 
-function toolError(code, transfer) {
+function toolError(code, transfer, diagnostic) {
   const status = /^[A-Z][A-Z0-9_]{3,60}$/.test(code ?? '') ? code : 'SSH_OPERATION_FAILED'
   const result = transfer ? { status, ...transfer } : { status }
+  if (diagnostic) result.diagnostic = diagnostic
   return { isError: true, structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] }
 }
 
