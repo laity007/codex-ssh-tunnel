@@ -1,6 +1,6 @@
 {
   "name": "codex-ssh-tunnel",
-  "version": "1.0.0-rc.7",
+  "version": "1.0.0-rc.8",
   "description": "Project-scoped SSH, shared terminal and file transfers for Codex.",
   "mcpServers": "./.mcp.json"
 }

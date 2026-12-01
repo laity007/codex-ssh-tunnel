@@ -2,7 +2,7 @@
 
 面向 Codex 桌面端的多主机 SSH 与 SFTP 工作台。用户为本地项目选择可访问的 SSH 主机，在聊天旁打开终端和双栏文件管理器。模型通过本地 MCP 工具使用同一组授权，密码、私钥和口令由本机管理。
 
-**项目状态（2026-12-01）**　Windows 候选版 `1.0.0-rc.7` 已打包。隔离 Windows Codex 配置及独立 Linux/OpenSSH 完成功能验证。真实 Codex Desktop 已验证共享终端和中文输入法，中文文件经过 SFTP 往返后的 SHA-256 一致。发行记录跟踪 Windows CI 和干净桌面配置的验收状态。
+**项目状态（2026-12-01）**　Windows 候选版 `1.0.0-rc.8` 已打包。隔离 Windows Codex 配置和独立 Linux/OpenSSH 的 CI 已通过。真实 Codex Desktop 已验证共享终端和中文输入法，中文文件经 SFTP 往返后的 SHA-256 一致。干净桌面配置的实机安装到卸载仍待验收。
 
 - [完整开发规划](docs/development-plan.md)涵盖功能范围、架构、安全边界、迭代顺序、测试和发布条件。
 - [M0 宿主验证](docs/m0-host-verification.md)记录可重跑测试、桌面验收步骤和项目绑定设计。
