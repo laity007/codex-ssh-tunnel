@@ -12,7 +12,7 @@ const key = await loadBrokerKey(database, { secrets, initialize: true })
 const store = new HostStore(database)
 const sessions = new SessionRegistry({ store, secrets })
 const reader = new CodexThreadReader()
-const handler = createBrokerOperations({ store, sessions, lookup: (id, executable) => reader.read(id, executable) })
+const handler = createBrokerOperations({ store, sessions, secrets, lookup: (id, executable) => reader.read(id, executable) })
 let lastRequest = Date.now()
 let requests = 0
 let transport
@@ -48,7 +48,14 @@ if (transport) {
     await transport.close()
     store.close()
     key.fill(0)
-    if (process.connected) process.disconnect()
+    if (process.connected) {
+      await new Promise((resolve) => {
+        process.once('disconnect', resolve)
+        setTimeout(resolve, 150).unref()
+        process.disconnect()
+      })
+    }
+    process.exit(0)
   }
   const sweep = setInterval(() => {
     sessions.revalidate()

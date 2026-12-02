@@ -7,100 +7,380 @@
 <style>
   :root {
     color-scheme: light dark;
-    font: 14px/1.45 system-ui, sans-serif;
-    --border: light-dark(#d7dce3, #394452);
-    --quiet: light-dark(#465368, #acb7c6);
-    --panel: light-dark(#f3f5f9, #1c2632);
+    --font: var(--font-sans, system-ui, -apple-system, 'Segoe UI', sans-serif);
+    --mono: var(--font-mono, Consolas, 'Cascadia Mono', monospace);
+    --bg: var(--color-background-primary, light-dark(#f8fafc, #0f141b));
+    --surface: var(--color-background-secondary, light-dark(#ffffff, #17202b));
+    --surface-2: var(--color-background-tertiary, light-dark(#eef2f7, #1e2937));
+    --fg: var(--color-text-primary, light-dark(#0f172a, #eef2f7));
+    --muted: var(--color-text-secondary, light-dark(#475569, #b0becf));
+    --border: var(--color-border-primary, light-dark(#cbd5e1, #334155));
+    --accent: light-dark(#0b63ce, #2563eb);
+    --accent-fg: #ffffff;
+    --focus: light-dark(#0050b3, #7dd3fc);
+    --ok-fg: light-dark(#14532d, #bbf7d0);
+    --ok-bg: light-dark(#dcfce7, #143823);
+    --warn-fg: light-dark(#7c2d12, #fed7aa);
+    --warn-bg: light-dark(#ffedd5, #432312);
+    --danger-fg: light-dark(#991b1b, #fecaca);
+    --danger-bg: light-dark(#fee2e2, #451a1a);
+    font: 13.5px/1.45 var(--font);
   }
-  body { margin: 0; color: CanvasText; background: Canvas; }
-  main { padding: 16px; }
-  h1 { margin: 0 0 12px; font-size: 18px; font-weight: 650; }
-  header { display: flex; justify-content: space-between; align-items: flex-start; column-gap: 12px; }
-  .inputs { display: flex; flex-wrap: wrap; align-items: end; gap: 9px; }
-  label { display: grid; gap: 3px; min-width: 118px; flex: 1; }
-  select, button {
-    border: 1px solid var(--border); border-radius: 6px; min-height: 34px;
-    background: var(--panel); color: CanvasText; font: inherit; padding: 3px 8px;
-  }
-  select { max-width: min(100%, 360px); }
-  button:enabled { cursor: pointer; }
-  button:disabled, select:disabled { opacity: 0.55; }
-  output { display: block; min-height: 24px; padding: 9px 1px 6px; color: var(--quiet); }
-  #terminal { background: #10151e; border: 1px solid var(--border); border-radius: 7px;
-    box-sizing: border-box; height: clamp(220px, 55vh, 680px); padding: 7px; }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); overflow-x: hidden; }
+  main { padding: 12px; display: grid; gap: 10px; max-width: 100%; min-width: 0; }
   [hidden] { display: none !important; }
-  .workspace-tabs, .transfer-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
-  [aria-pressed="true"] { border-color: #4592ac; font-weight: 650; }
+
+  button, select, input {
+    font: inherit;
+    color: var(--fg);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    min-height: 34px;
+    padding: 4px 10px;
+    max-width: 100%;
+  }
+  input[type="checkbox"] { min-height: 18px; width: 18px; height: 18px; padding: 0; margin: 0; flex: 0 0 auto; accent-color: var(--accent); }
+  button:enabled { cursor: pointer; }
+  button:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .primary-btn { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+  .danger-btn { color: var(--danger-fg); background: var(--danger-bg); border-color: var(--danger-fg); }
+
+  /* Header */
+  .wb-header { display: grid; gap: 8px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+  .wb-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+  .wb-title-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+  h1 { margin: 0; font-size: 16px; font-weight: 700; }
+  .wb-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .wb-tools select { min-width: 90px; padding: 3px 6px; }
+  .project-btn {
+    background: var(--surface-2); border-radius: 999px; font-size: 12.5px; font-weight: 600;
+    padding: 3px 10px; min-height: 28px; display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  }
+  .project-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .project-path-box {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px;
+  }
+  .project-path-text { font-family: var(--mono); overflow-wrap: anywhere; user-select: text; min-width: 0; }
+
+  /* Primary 3-tab bar */
+  .main-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; background: var(--surface-2); padding: 4px; border-radius: 8px; }
+  .main-tabs button {
+    border: 1px solid transparent; background: transparent; font-weight: 600; font-size: 13px;
+    padding: 6px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .main-tabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-fg); }
+
+  /* Status & Banners */
+  output.status-bar { display: block; min-height: 20px; font-size: 12.5px; padding: 2px 2px; overflow-wrap: anywhere; }
+  output[data-tone="info"] { color: var(--muted); }
+  output[data-tone="ok"] { color: var(--ok-fg); font-weight: 600; }
+  output[data-tone="warn"] { color: var(--warn-fg); font-weight: 600; }
+  output[data-tone="error"] { color: var(--danger-fg); font-weight: 600; }
+  .alert-banner {
+    background: var(--warn-bg); color: var(--warn-fg); border: 1px solid var(--warn-fg);
+    border-radius: 7px; padding: 8px 10px; display: grid; gap: 6px; font-size: 12.5px;
+  }
+  .pending-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+  .onboarding-box {
+    background: var(--surface); border: 1px dashed var(--border); border-radius: 8px; padding: 10px;
+    display: grid; gap: 8px; justify-items: start;
+  }
+  .onboarding-box p { margin: 0; }
+
+  /* Cards, Lists, Forms */
+  .page-panel { display: grid; gap: 10px; min-width: 0; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .toolbar input[type="search"], .toolbar input[type="text"] { flex: 1 1 160px; min-width: 0; }
+  .stack-list { display: grid; gap: 8px; }
+  .card-row {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px;
+    display: grid; gap: 8px; min-width: 0;
+  }
+  .card-row.is-active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .check-row { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; width: 100%; }
+  .auth-details { padding-left: 28px; display: grid; gap: 5px; min-width: 0; }
+  .endpoint-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+  .copy-mini { min-height: 26px; font-size: 11.5px; padding: 2px 8px; flex: 0 0 auto; }
+  .row-meta { display: grid; gap: 3px; min-width: 0; }
+  .row-title { font-weight: 650; overflow-wrap: anywhere; }
+  .row-sub { font-size: 12px; font-family: var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .selectable { user-select: text; }
+  .badges { display: flex; flex-wrap: wrap; gap: 5px; }
+  .badge {
+    display: inline-flex; align-items: center; font-size: 11.5px; font-weight: 600;
+    padding: 2px 7px; border-radius: 999px; border: 1px solid transparent;
+  }
+  .badge-neutral { background: var(--surface-2); color: var(--fg); border-color: var(--border); }
+  .badge-ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .badge-warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .badge-danger { background: var(--danger-bg); color: var(--danger-fg); }
+  .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .muted { color: var(--muted); margin: 0; font-size: 12.5px; }
+  .host-test-result { display: grid; gap: 6px; border-top: 1px solid var(--border); padding-top: 8px; min-width: 0; }
+  .host-test-result .status-bar { min-height: 0; padding: 0; }
+
+  .diff-bar {
+    position: sticky; bottom: 0; background: var(--surface); border: 2px solid var(--accent);
+    border-radius: 8px; padding: 8px 10px; display: flex; flex-wrap: wrap; align-items: center;
+    justify-content: space-between; gap: 8px; z-index: 5;
+  }
+  .grant-review { flex-basis: 100%; display: grid; gap: 3px; overflow-wrap: anywhere; }
+
+  .draft-form { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: grid; gap: 8px; }
+  .draft-form label { display: grid; gap: 3px; font-size: 12.5px; font-weight: 600; }
+
+  /* Sessions & Terminal & Files */
+  .section-title { margin: 0; font-size: 13.5px; font-weight: 700; }
+  .connect-bar { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; display: grid; gap: 8px; }
+  .connect-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .connect-row select { flex: 1 1 180px; min-width: 0; }
+  .check-inline { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
+  .session-workspace { display: grid; gap: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
+  .session-workspace:has(#terminal-panel[hidden]) #toggle-terminal { display: none; }
+  .workspace-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+  .workspace-tabs, .transfer-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+  [aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+  #terminal {
+    background: #10151e; border: 1px solid var(--border); border-radius: 7px;
+    height: clamp(220px, 50vh, 620px); padding: 6px; overflow: hidden;
+  }
+
+  .files-pane-switcher { display: none; gap: 6px; margin-bottom: 6px; }
   .file-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .file-pane { min-width: 0; border: 1px solid var(--border); border-radius: 7px; padding: 8px; }
-  .file-pane h2 { font-size: 14px; margin: 0 0 6px; }
+  .file-pane { min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 8px; }
+  .file-pane h3 { font-size: 13px; margin: 0 0 6px; }
   .path-controls { display: flex; align-items: center; gap: 4px; }
-  .file-pane input, dialog input { font: inherit; color: CanvasText; background: Canvas;
-    border: 1px solid var(--border); padding: 5px; border-radius: 5px; }
-  .file-pane input { min-width: 0; flex: 1; }
-  .file-list { min-height: 102px; max-height: 250px; overflow: auto; padding: 4px 0; }
-  .file-list button { display: block; text-align: left; white-space: nowrap; overflow: hidden;
-    width: 100%; text-overflow: ellipsis; margin: 2px 0; }
-  dialog { color: CanvasText; background: Canvas; border: 1px solid var(--border);
-    border-radius: 8px; max-width: min(400px, 90vw); overflow-wrap: anywhere; }
-  dialog::backdrop { background: #0005; }
-  #file-dialog-preview { white-space: pre-wrap; max-height: 40vh; overflow: auto; }
-  @media (max-width: 370px) { main { padding: 10px; } }
+  .path-controls input { min-width: 0; flex: 1; }
+  .file-list { min-height: 110px; max-height: 240px; overflow: auto; padding: 4px 0; }
+  .file-list button {
+    display: block; text-align: left; white-space: nowrap; overflow: hidden;
+    width: 100%; text-overflow: ellipsis; margin: 2px 0; background: transparent;
+  }
+  .file-list button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
+
+  dialog {
+    color: var(--fg); background: var(--surface); border: 1px solid var(--border);
+    border-radius: 8px; max-width: min(420px, 92vw); overflow-wrap: anywhere;
+  }
+  dialog::backdrop { background: #0007; }
+  #file-dialog-text { white-space: pre-wrap; margin: 0 0 10px; }
+  #file-dialog-preview { white-space: pre-wrap; max-height: 40vh; overflow: auto; font-family: var(--mono); font-size: 12px; }
+
+  @media (max-width: 480px) {
+    main { padding: 8px; }
+    .main-tabs button { white-space: normal; line-height: 1.2; font-size: 12px; padding: 6px 3px; }
+    .files-pane-switcher { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .file-panes { grid-template-columns: minmax(0, 1fr); }
+    .file-panes[data-mobile-pane="local"] #remote-pane { display: none; }
+    .file-panes[data-mobile-pane="remote"] #local-pane { display: none; }
+  }
 </style>
 <main data-version="development">
-  <header>
-    <div><h1>SSH Workbench</h1><div id="project-name" hidden></div></div>
-    <label>Language<select id="language" aria-label="Language"><option value="en">English</option><option value="zh">中文</option></select></label>
-    <button id="refresh" type="button" disabled>Refresh</button>
-  </header>
-  <div class="inputs">
-    <label>Host<select id="hosts" disabled></select></label>
-    <label>Session<select id="sessions" disabled></select></label>
-    <button id="connect" type="button" disabled>Connect</button>
-    <button id="close" type="button" disabled>Close session</button>
-  </div>
-  <output id="status" aria-live="polite">Connecting to Codex…</output>
-  <button id="initialize-chat" type="button" hidden>Initialize this chat</button>
-  <nav class="workspace-tabs" aria-label="Workspace views">
-    <button id="show-terminal" type="button" aria-pressed="true">Terminal</button>
-    <button id="show-files" type="button" aria-pressed="false" disabled>Files</button>
-  </nav>
-  <section id="terminal" aria-label="Shared SSH terminal"></section>
-  <section id="files" aria-label="File transfer" hidden>
-    <div class="file-panes">
-      <article class="file-pane">
-        <h2>Project files</h2>
-        <div class="path-controls"><input id="local-path" aria-label="Project path" value="."><button id="local-go" type="button">Go</button><button id="local-up" type="button" aria-label="Parent project folder">↑</button></div>
-        <div id="local-list" class="file-list"></div>
-        <button id="local-more" type="button" hidden>More</button>
-      </article>
-      <article class="file-pane">
-        <h2>Remote files</h2>
-        <div class="path-controls"><input id="remote-path" aria-label="Remote path" value="."><button id="remote-go" type="button">Go</button><button id="remote-up" type="button" aria-label="Parent remote folder">↑</button></div>
-        <div id="remote-list" class="file-list"></div>
-        <button id="remote-more" type="button" hidden>More</button>
-      </article>
-    </div>
-    <div class="transfer-buttons">
-      <button id="upload-file" type="button" disabled>Upload →</button>
-      <button id="download-file" type="button" disabled>← Download</button>
-      <button id="remote-preview" type="button" disabled>Preview text</button>
-      <button id="remote-new" type="button">New remote folder</button>
-      <button id="remote-rename" type="button" disabled>Rename</button>
-      <button id="remote-delete" type="button" disabled>Delete</button>
-      <button id="cancel-transfer" type="button" disabled>Cancel transfer</button>
-    </div>
-    <output id="files-status" aria-live="polite"></output>
-  </section>
-  <dialog id="file-dialog">
-      <p id="file-dialog-text"></p>
-      <label id="file-dialog-name-label" hidden>Name <input id="file-dialog-name" maxlength="255"></label>
-      <pre id="file-dialog-preview" hidden></pre>
-      <div class="transfer-buttons">
-        <button id="file-dialog-cancel" type="button">Cancel</button>
-        <button id="file-dialog-confirm" type="button">Confirm</button>
+  <header class="wb-header">
+    <div class="wb-top">
+      <div class="wb-title-wrap">
+        <h1 data-i18n="SSH Workbench">SSH Workbench</h1>
+        <button id="project-name-btn" class="project-btn" type="button" aria-expanded="false" aria-controls="project-full-path-box">
+          <span id="project-name" data-no-auto-i18n="1">Connecting to Codex…</span>
+        </button>
       </div>
+      <div class="wb-tools">
+        <button id="display-mode-toggle" type="button" hidden data-i18n="Expand">Expand</button>
+        <select id="language" data-i18n-aria="Language" aria-label="Language">
+          <option value="auto" data-i18n="Auto">Auto</option>
+          <option value="zh-CN">中文</option>
+          <option value="en">English</option>
+        </select>
+        <button id="refresh" type="button" data-i18n="Refresh">Refresh</button>
+      </div>
+    </div>
+    <div id="project-full-path-box" class="project-path-box" hidden>
+      <span id="project-full-path" class="project-path-text" data-no-auto-i18n="1"></span>
+      <button id="copy-project-path" type="button" data-i18n="Copy">Copy</button>
+    </div>
+  </header>
+
+  <nav class="main-tabs" role="tablist" data-i18n-aria="Primary navigation" aria-label="Primary navigation">
+    <button id="tab-auth" role="tab" type="button" aria-selected="false" aria-controls="page-auth" tabindex="-1" data-i18n="Project Access">Project Access</button>
+    <button id="tab-hosts" role="tab" type="button" aria-selected="false" aria-controls="page-hosts" tabindex="-1" data-i18n="Host Library">Host Library</button>
+    <button id="tab-sessions" role="tab" type="button" aria-selected="true" aria-controls="page-sessions" tabindex="0" data-i18n="Tunnel Sessions">Tunnel Sessions</button>
+  </nav>
+
+  <output id="status" class="status-bar" data-tone="info" aria-live="polite" data-no-auto-i18n="1">Connecting to Codex…</output>
+  <button id="initialize-chat" class="primary-btn" type="button" hidden data-i18n="Initialize this chat">Initialize this chat</button>
+
+  <!-- Page 1: Project Access -->
+  <section id="page-auth" class="page-panel" role="tabpanel" aria-labelledby="tab-auth" hidden>
+    <div id="auth-pending-banner" class="alert-banner" hidden></div>
+    <div id="auth-summary" class="muted" data-no-auto-i18n="1"></div>
+    <div id="auth-empty-onboarding" class="onboarding-box" hidden>
+      <p data-no-auto-i18n="1"></p>
+      <button id="auth-go-hosts" type="button" class="primary-btn" data-i18n="Go to Host Library">Go to Host Library</button>
+    </div>
+    <div class="toolbar">
+      <input id="auth-search" type="search" data-i18n-placeholder="Search hosts…" data-i18n-aria="Search hosts…" placeholder="Search hosts…" aria-label="Search hosts…">
+    </div>
+    <div id="auth-host-list" class="stack-list"></div>
+    <div id="auth-diff-bar" class="diff-bar" hidden>
+      <span id="auth-diff-text" data-no-auto-i18n="1"></span>
+      <div class="row-actions">
+        <button id="auth-discard" type="button" data-i18n="Discard">Discard</button>
+        <button id="auth-save" type="button" class="primary-btn" data-i18n="Confirm Grants in Windows">Confirm Grants in Windows</button>
+      </div>
+      <div id="auth-review" class="grant-review"></div>
+    </div>
+  </section>
+
+  <!-- Page 2: Host Library -->
+  <section id="page-hosts" class="page-panel" role="tabpanel" aria-labelledby="tab-hosts" hidden>
+    <div id="hosts-list-view" class="page-panel">
+      <div class="toolbar">
+        <input id="hosts-search" type="search" data-i18n-placeholder="Search hosts…" data-i18n-aria="Search hosts…" placeholder="Search hosts…" aria-label="Search hosts…">
+        <button id="host-new-btn" type="button" class="primary-btn" data-i18n="New Host">New Host</button>
+        <button id="host-openssh-btn" type="button" data-i18n="Import OpenSSH">Import OpenSSH</button>
+      </div>
+      <div id="hosts-library-list" class="stack-list"></div>
+    </div>
+
+    <div id="hosts-openssh-view" class="page-panel" hidden>
+      <div class="toolbar">
+        <button id="openssh-back-btn" type="button" data-i18n="Back to Host List">← Back to Host List</button>
+        <strong data-i18n="OpenSSH Config Preview">OpenSSH Config Preview</strong>
+      </div>
+      <div class="toolbar">
+        <input id="openssh-path-input" type="text" data-i18n-placeholder="Default config path (~/.ssh/config)" data-i18n-aria="Config path" placeholder="Default config path (~/.ssh/config)">
+        <button id="openssh-inspect-btn" type="button" data-i18n="Inspect Path">Inspect Path</button>
+        <button id="openssh-native-btn" type="button" class="primary-btn" data-i18n="Confirm Import in Native Window">Confirm Import in Native Window</button>
+      </div>
+      <div id="openssh-preview-list" class="stack-list"></div>
+    </div>
+
+    <div id="hosts-draft-view" class="page-panel" hidden>
+      <div class="toolbar">
+        <button id="draft-back-btn" type="button" data-i18n="Back to Host List">← Back to Host List</button>
+        <strong data-i18n="Create Host Draft">Create Host Draft</strong>
+      </div>
+      <form id="host-draft-form" class="draft-form">
+        <p class="muted" data-i18n="Draft stays local until you enter private key / password in the trusted Windows window.">Draft stays local until you enter private key / password in the trusted Windows window.</p>
+        <label><span data-i18n="Name (Alias)">Name (Alias)</span><input id="draft-name" type="text" maxlength="255"></label>
+        <label><span data-i18n="Host / IP">Host / IP</span><input id="draft-host" type="text" maxlength="255"></label>
+        <label><span data-i18n="Port">Port</span><input id="draft-port" type="number" min="1" max="65535" value="22"></label>
+        <label><span data-i18n="SSH Username">SSH Username</span><input id="draft-user" type="text" maxlength="255"></label>
+        <label><span data-i18n="Auth Method">Auth Method</span>
+          <select id="draft-auth">
+            <option value="key" data-i18n="Key file">Key file</option>
+            <option value="password" data-i18n="Password">Password</option>
+          </select>
+        </label>
+        <button type="submit" class="primary-btn" data-i18n="Continue in Trusted Window…">Continue in Trusted Window…</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Page 3: Tunnel Sessions -->
+  <section id="page-sessions" class="page-panel" role="tabpanel" aria-labelledby="tab-sessions">
+    <div id="sessions-pending-banner" class="alert-banner" hidden></div>
+
+    <h2 class="section-title" data-i18n="Connectable Hosts">Connectable Hosts</h2>
+    <div id="sessions-no-auth-box" class="onboarding-box" hidden>
+      <p data-i18n="No authorized hosts in this project yet.">No authorized hosts in this project yet.</p>
+      <button id="sessions-auth-go" type="button" class="primary-btn" data-i18n="Authorize Hosts">Authorize Hosts</button>
+    </div>
+    <div id="sessions-connect-box" class="connect-bar" hidden>
+      <div class="connect-row">
+        <select id="hosts" data-i18n-aria="Host" aria-label="Host"></select>
+        <label class="check-inline"><input id="connect-sftp" type="checkbox" checked><span data-i18n="Enable SFTP">Enable SFTP</span></label>
+      </div>
+      <div class="row-actions">
+        <button id="connect" type="button" class="primary-btn" disabled data-i18n="Connect (Reuse if matching)">Connect (Reuse if matching)</button>
+        <button id="connect-new" type="button" disabled data-i18n="Open New Session">Open New Session</button>
+      </div>
+    </div>
+
+    <h2 class="section-title" data-i18n="Active Sessions">Active Sessions</h2>
+    <div id="sessions-list" class="stack-list"></div>
+
+    <div id="session-workspace" class="session-workspace" hidden>
+      <div class="workspace-bar">
+        <div class="wb-title-wrap">
+          <button id="toggle-terminal" type="button" aria-controls="terminal" aria-expanded="true">Collapse terminal</button>
+          <strong id="workspace-session-title" data-no-auto-i18n="1"></strong>
+          <span id="workspace-session-cap" class="badge badge-neutral" data-no-auto-i18n="1"></span>
+        </div>
+        <div class="row-actions">
+          <nav class="workspace-tabs" data-i18n-aria="Workspace views" aria-label="Workspace views">
+            <button id="show-terminal" type="button" aria-pressed="true" data-i18n="Terminal">Terminal</button>
+            <button id="show-files" type="button" aria-pressed="false" disabled data-i18n="Files">Files</button>
+          </nav>
+          <button id="close" type="button" class="danger-btn" disabled data-i18n="Close session">Close session</button>
+        </div>
+      </div>
+
+      <section id="terminal-panel" data-i18n-aria="Shared SSH terminal" aria-label="Shared SSH terminal">
+        <div id="terminal"></div>
+      </section>
+
+      <section id="files" data-i18n-aria="File transfer" aria-label="File transfer" hidden>
+        <div id="files-disabled-gate" class="onboarding-box" hidden>
+          <strong data-i18n="SFTP is disabled for this session">SFTP is disabled for this session</strong>
+          <p class="muted" data-i18n="This session was opened in terminal-only mode. Your shell remains active; open or reuse an SFTP-enabled session to transfer files.">This session was opened in terminal-only mode. Your shell remains active; open or reuse an SFTP-enabled session to transfer files.</p>
+          <button id="open-sftp-session" type="button" class="primary-btn" data-i18n="Open SFTP-Enabled Session">Open SFTP-Enabled Session</button>
+        </div>
+
+        <div id="files-workspace" class="page-panel">
+          <div class="files-pane-switcher">
+            <button id="pane-switch-local" type="button" aria-pressed="true" data-i18n="Project files">Project files</button>
+            <button id="pane-switch-remote" type="button" aria-pressed="false" data-i18n="Remote files">Remote files</button>
+          </div>
+          <div id="file-panes" class="file-panes" data-mobile-pane="local">
+            <article id="local-pane" class="file-pane">
+              <h3 data-i18n="Project files">Project files</h3>
+              <div class="path-controls">
+                <input id="local-path" data-i18n-aria="Project path" aria-label="Project path" value=".">
+                <button id="local-go" type="button" data-i18n="Go">Go</button>
+                <button id="local-up" type="button" data-i18n-aria="Parent project folder" aria-label="Parent project folder">↑</button>
+              </div>
+              <div id="local-list" class="file-list"></div>
+              <button id="local-more" type="button" hidden data-i18n="More">More</button>
+            </article>
+            <article id="remote-pane" class="file-pane">
+              <h3 data-i18n="Remote files">Remote files</h3>
+              <div class="path-controls">
+                <input id="remote-path" data-i18n-aria="Remote path" aria-label="Remote path" value=".">
+                <button id="remote-go" type="button" data-i18n="Go">Go</button>
+                <button id="remote-up" type="button" data-i18n-aria="Parent remote folder" aria-label="Parent remote folder">↑</button>
+              </div>
+              <div id="remote-list" class="file-list"></div>
+              <button id="remote-more" type="button" hidden data-i18n="More">More</button>
+            </article>
+          </div>
+          <div class="transfer-buttons">
+            <button id="upload-file" type="button" disabled data-i18n="Upload →">Upload →</button>
+            <button id="download-file" type="button" disabled data-i18n="← Download">← Download</button>
+            <button id="remote-preview" type="button" disabled data-i18n="Preview text">Preview text</button>
+            <button id="remote-new" type="button" data-i18n="New remote folder">New remote folder</button>
+            <button id="remote-rename" type="button" disabled data-i18n="Rename">Rename</button>
+            <button id="remote-delete" type="button" disabled class="danger-btn" data-i18n="Delete">Delete</button>
+            <button id="cancel-transfer" type="button" disabled data-i18n="Cancel transfer">Cancel transfer</button>
+          </div>
+          <output id="files-status" class="status-bar" aria-live="polite" data-no-auto-i18n="1"></output>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <dialog id="file-dialog">
+    <p id="file-dialog-text" data-no-auto-i18n="1"></p>
+    <label id="file-dialog-name-label" hidden><span data-i18n="Name">Name</span> <input id="file-dialog-name" maxlength="255"></label>
+    <pre id="file-dialog-preview" hidden data-no-auto-i18n="1"></pre>
+    <div class="transfer-buttons">
+      <button id="file-dialog-cancel" type="button" data-i18n="Cancel">Cancel</button>
+      <button id="file-dialog-confirm" type="button" class="primary-btn" data-i18n="Confirm">Confirm</button>
+    </div>
   </dialog>
 </main>
 <!-- WORKBENCH_SCRIPTS -->
-</html>

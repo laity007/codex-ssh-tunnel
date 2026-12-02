@@ -1,0 +1,6 @@
+{
+  "name": "codex-ssh-p0-probe",
+  "version": "0.0.2-p0",
+  "description": "Standalone P0 host capability probe for Codex SSH Workbench V2. Uses synthetic data only.",
+  "mcpServers": "./.mcp.json"
+}

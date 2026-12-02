@@ -70,7 +70,10 @@ function launchReader(executable) {
     }
     pending.clear()
     lines.close()
+    child.stdin.destroy()
+    child.stdout.destroy()
     child.kill()
+    child.unref()
   }
 
   child.once('error', () => stop(new Error('Host lookup could not start')))

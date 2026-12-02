@@ -3,15 +3,26 @@ param([string]$NodeExecutable, [string]$CodexExecutable, [ValidateSet('auto','en
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, System.Windows.Forms
-
-if (-not $NodeExecutable) {
-    $NodeExecutable = (Get-Command node.exe -CommandType Application -TotalCount 1).Source
+$runtimeHelper = Join-Path $PSScriptRoot 'Resolve-Runtime.ps1'
+if (Test-Path -LiteralPath $runtimeHelper -PathType Leaf) {
+    . $runtimeHelper
+    $NodeExecutable = Resolve-NodeExecutable -ExplicitPath $NodeExecutable
+    $CodexExecutable = Resolve-CodexExecutable -ExplicitPath $CodexExecutable -Optional
+} else {
+    if (-not $NodeExecutable) {
+        $cmd = Get-Command node.exe -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
+        if ($cmd) { $NodeExecutable = $cmd.Source }
+        elseif ($env:ProgramFiles -and (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'nodejs\node.exe') -PathType Leaf)) {
+            $NodeExecutable = Join-Path $env:ProgramFiles 'nodejs\node.exe'
+        }
+    }
+    if (-not $CodexExecutable) {
+        $cmd = Get-Command codex.exe -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
+        if ($cmd) { $CodexExecutable = $cmd.Source }
+    }
+    $NodeExecutable = (Resolve-Path -LiteralPath $NodeExecutable).Path
+    if ($CodexExecutable) { $CodexExecutable = (Resolve-Path -LiteralPath $CodexExecutable).Path }
 }
-if (-not $CodexExecutable) {
-    $CodexExecutable = (Get-Command codex.exe -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue).Source
-}
-$NodeExecutable = (Resolve-Path -LiteralPath $NodeExecutable).Path
-if ($CodexExecutable) { $CodexExecutable = (Resolve-Path -LiteralPath $CodexExecutable).Path }
 $backend = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\core\manager-stdio.mjs')).Path
 $translations = @{}
 $markup = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'manager.xaml')

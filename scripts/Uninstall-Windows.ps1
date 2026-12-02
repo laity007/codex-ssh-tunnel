@@ -3,12 +3,18 @@ param([string]$CodexExecutable)
 
 $ErrorActionPreference = 'Stop'
 if (-not $PSCmdlet.ShouldProcess('codex-ssh-tunnel', 'Stop the SSH service and uninstall the Codex plugin')) { return }
-if (-not $CodexExecutable) { $CodexExecutable = (Get-Command codex.exe -CommandType Application -TotalCount 1).Source }
-$node = (Get-Command node.exe -CommandType Application -TotalCount 1).Source
+$runtimeHelper = Join-Path $PSScriptRoot 'plugins\codex-ssh-tunnel\manager\Resolve-Runtime.ps1'
+if (-not (Test-Path -LiteralPath $runtimeHelper -PathType Leaf)) {
+    $runtimeHelper = Join-Path (Split-Path -Parent $PSScriptRoot) 'plugins\codex-ssh-tunnel\manager\Resolve-Runtime.ps1'
+}
+. $runtimeHelper
+
+$CodexExecutable = Resolve-CodexExecutable -ExplicitPath $CodexExecutable
+$node = Resolve-NodeExecutable
 
 $marketplace = 'codex-ssh-tunnel-local'
 $plugin = "codex-ssh-tunnel@$marketplace"
-$serviceStopper = Join-Path $PSScriptRoot 'plugins\codex-ssh-tunnel\core\stop-broker.mjs'
+$serviceStopper = Resolve-PluginSubPath -BaseDir $PSScriptRoot -RelativePath 'core\stop-broker.mjs'
 & $node $serviceStopper
 if ($LASTEXITCODE -ne 0) { throw 'Could not stop the local SSH service.' }
 

@@ -4,7 +4,8 @@
 
 **Windows 正式版 `v1.0.0`** 提供项目授权的 SSH 共享终端、双栏 SFTP 和本地主机管理器。下载 Windows ZIP 和对应的 SHA-256 校验文件，再按指南安装。 [GitHub Release](https://github.com/laity007/codex-ssh-tunnel/releases/tag/v1.0.0) · [Windows 使用指南](docs/windows-user-guide.md)
 
-- [完整开发规划](docs/development-plan.md)涵盖功能范围、架构、安全边界、迭代顺序、测试和发布条件。
+- [V2 升级规划与技术可行性](docs/v2-development-plan.md)说明侧栏中的项目授权、主机库、隧道会话，以及切换项目和管理确认的设计。
+- [V1 开发规划](docs/development-plan.md)涵盖功能范围、架构、安全边界、迭代顺序、测试和发布条件。
 - [M0 宿主验证](docs/m0-host-verification.md)记录可重跑测试、桌面验收步骤和项目绑定设计。
 - [M1 主机和信任管理](docs/m1-host-management.md)说明本地预览、人工授权、指纹验证和测试范围。
 - [M2 共享 SSH 终端](docs/m2-shared-terminal.md)说明如何构建安装包并复验人机共用会话。

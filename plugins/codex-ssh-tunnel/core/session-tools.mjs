@@ -15,7 +15,11 @@ export const sessionTools = [
     {}, [], { readOnlyHint: true, openWorldHint: false }),
   tool('create_session', 'Open an SSH session',
     'Connect to a saved and authorized SSH host. Reuse a connection, open another, or require an existing one.',
-    { hostId: string, mode: { type: 'string', enum: ['reuse', 'new', 'existing'] } }, ['hostId']),
+    {
+      hostId: string,
+      mode: { type: 'string', enum: ['reuse', 'new', 'existing'] },
+      sftp: { type: 'boolean', description: 'Enable SFTP and file transfer for this session. Defaults to true.' },
+    }, ['hostId']),
   tool('close_session', 'Close an SSH session', 'Close one session in the current project and its live terminal.',
     { sessionId }, ['sessionId'], { idempotentHint: true }),
   tool('exec', 'Run an SSH command', 'Run a command on an independent SSH channel. Returns output and exit status.',
@@ -38,8 +42,33 @@ export function acceptsArguments(tool, args) {
   if (required?.some((name) => !Object.hasOwn(args, name))) return false
   return Object.entries(args).every(([name, value]) => {
     if (!Object.hasOwn(properties, name)) return false
-    const rule = properties[name]
-    return (rule.type === 'integer' ? Number.isSafeInteger(value) : typeof value === rule.type) &&
-      (!rule.enum || rule.enum.includes(value))
+    return matchesSchema(value, properties[name])
   })
+}
+
+function matchesSchema(value, rule) {
+  if (!rule) return true
+  if (rule.type === 'integer') return Number.isSafeInteger(value) && (!rule.enum || rule.enum.includes(value))
+  if (rule.type === 'array') {
+    return Array.isArray(value) && (!rule.items || value.every((item) => matchesSchema(item, rule.items)))
+  }
+  if (rule.type === 'object') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+    if (rule.properties) {
+      if (rule.required?.some((key) => !Object.hasOwn(value, key))) return false
+      return Object.entries(value).every(([key, entry]) => {
+        if (Object.hasOwn(rule.properties, key)) return matchesSchema(entry, rule.properties[key])
+        if (rule.additionalProperties === false) return false
+        if (rule.additionalProperties && typeof rule.additionalProperties === 'object') {
+          return matchesSchema(entry, rule.additionalProperties)
+        }
+        return true
+      })
+    }
+    if (rule.additionalProperties && typeof rule.additionalProperties === 'object') {
+      return Object.values(value).every((entry) => matchesSchema(entry, rule.additionalProperties))
+    }
+    return true
+  }
+  return typeof value === rule.type && (!rule.enum || rule.enum.includes(value))
 }

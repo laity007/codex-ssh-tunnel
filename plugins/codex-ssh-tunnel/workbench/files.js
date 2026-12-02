@@ -1,72 +1,129 @@
-window.createSftpPanel = function createSftpPanel(call, showTerminal) {
+window.createSftpPanel = function createSftpPanel(call, { onShowTerminal, onOpenSftpSession, onSessionInvalid } = {}) {
   const t = window.sshWorkbenchLocale.translate
-  const element = (name) => document.getElementById(name)
-  const files = element('files')
-  const terminalTab = element('show-terminal')
-  const filesTab = element('show-files')
-  const status = element('files-status')
-  const upload = element('upload-file')
-  const download = element('download-file')
-  const preview = element('remote-preview')
-  const rename = element('remote-rename')
-  const remove = element('remote-delete')
-  const cancel = element('cancel-transfer')
-  const dialog = element('file-dialog')
+  const el = (id) => document.getElementById(id)
+
+  const files = el('files')
+  const filesGate = el('files-disabled-gate')
+  const filesWorkspace = el('files-workspace')
+  const openSftpBtn = el('open-sftp-session')
+  const terminalTab = el('show-terminal')
+  const filesTab = el('show-files')
+  const status = el('files-status')
+  const upload = el('upload-file')
+  const download = el('download-file')
+  const preview = el('remote-preview')
+  const mkdirBtn = el('remote-new')
+  const rename = el('remote-rename')
+  const remove = el('remote-delete')
+  const cancel = el('cancel-transfer')
+  const dialog = el('file-dialog')
+  const paneSwitchLocal = el('pane-switch-local')
+  const paneSwitchRemote = el('pane-switch-remote')
+  const filePanesEl = el('file-panes')
+
   const panes = ['local', 'remote'].map((side) => ({
-    side, path: '.', offset: null, current: undefined, sequence: 0,
-    go: element(side + '-go'), input: element(side + '-path'), list: element(side + '-list'),
-    up: element(side + '-up'), more: element(side + '-more'),
+    side,
+    path: '.',
+    offset: null,
+    current: undefined,
+    sequence: 0,
+    loadedOnce: false,
+    article: el(side + '-pane'),
+    go: el(side + '-go'),
+    input: el(side + '-path'),
+    list: el(side + '-list'),
+    up: el(side + '-up'),
+    more: el(side + '-more'),
   }))
   const [local, remote] = panes
-  let sessionId
-  let job
-  let timer
-  let starting = false
-  let dragged
 
-  const setStatus = (value) => { status.textContent = t(value) }
-  const report = (error) => setStatus(error.message || String(error))
+  let session = null
+  let projectEpoch = 0
+  let activeView = 'terminal'
+  let job = null
+  let timer = null
+  let starting = false
+  let dragged = null
+  let mobilePane = 'local'
+
+  const stateIcons = {
+    running: '⟳ ',
+    cancelling: '⟳ ',
+    completed: '✓ ',
+    cancelled: '⊘ ',
+    failed: '⚠ ',
+    error: '⚠ ',
+  }
+  const setStatus = (value, badge = '') => {
+    const icon = stateIcons[badge] || ''
+    status.textContent = value ? icon + t(value) : ''
+    status.dataset.state = badge
+  }
+  const report = (error) => {
+    const code = error?.code || error?.message || String(error)
+    setStatus(t(code), 'error')
+    if (code === 'HOST_NOT_AUTHORIZED' || code === 'SSH_SESSION_NOT_FOUND' || code === 'HOST_PROJECT_CHANGED') {
+      onSessionInvalid?.(code)
+    }
+  }
+
+  function setMobilePane(side) {
+    mobilePane = side === 'remote' ? 'remote' : 'local'
+    paneSwitchLocal?.setAttribute('aria-pressed', String(mobilePane === 'local'))
+    paneSwitchRemote?.setAttribute('aria-pressed', String(mobilePane === 'remote'))
+    if (filePanesEl) filePanesEl.dataset.mobilePane = mobilePane
+  }
+
+  paneSwitchLocal?.addEventListener('click', () => setMobilePane('local'))
+  paneSwitchRemote?.addEventListener('click', () => setMobilePane('remote'))
+  setMobilePane('local')
+
   function setTools() {
+    const sftpOk = Boolean(session?.id && session?.sftp)
     const busy = Boolean(job || starting)
-    upload.disabled = !sessionId || busy || local.current?.kind !== 'file'
-    download.disabled = !sessionId || busy || remote.current?.kind !== 'file'
-    preview.disabled = !sessionId || remote.current?.kind !== 'file'
-    rename.disabled = !sessionId || !remote.current
-    remove.disabled = !sessionId || !remote.current
+    upload.disabled = !sftpOk || busy || local.current?.kind !== 'file'
+    download.disabled = !sftpOk || busy || remote.current?.kind !== 'file'
+    preview.disabled = !sftpOk || remote.current?.kind !== 'file'
+    mkdirBtn.disabled = !sftpOk
+    rename.disabled = !sftpOk || !remote.current
+    remove.disabled = !sftpOk || !remote.current
     cancel.disabled = !job || job.cancelling
   }
 
   async function browse(pane, path, append = false) {
+    const id = session?.id
+    const epoch = projectEpoch
     const sequence = ++pane.sequence
-    const id = sessionId
     const offset = append ? pane.offset : 0
-    if (!id || offset === null) return
+    if (!id || !session?.sftp || offset === null) return
     if (!append) {
       pane.current = undefined
       setTools()
     }
     try {
       const result = pane.side === 'local'
-        ? await call('list_project_files', { path, offset })
-        : await call('sftp_list', { sessionId: id, remotePath: path, offset })
-      if (sequence !== pane.sequence || id !== sessionId) return
+        ? await call('list_project_files', { path: path || '.', offset })
+        : await call('sftp_list', { sessionId: id, remotePath: path || '.', offset })
+      if (epoch !== projectEpoch || sequence !== pane.sequence || id !== session?.id) return
       pane.input.value = pane.path = result.path
       pane.offset = result.nextOffset
+      pane.loadedOnce = true
       pane.up.disabled = pane.path === '.' || pane.path === '/'
       if (!append) pane.list.replaceChildren()
       for (const entry of result.entries) {
         const button = document.createElement('button')
         button.type = 'button'
+        button.dataset.entryName = entry.name
         button.textContent = (entry.kind === 'directory' ? '▸ ' : '') + entry.name
         button.setAttribute('aria-pressed', 'false')
         button.draggable = entry.kind === 'file'
         button.addEventListener('dragstart', (event) => {
           if (!button.draggable) return
-          dragged = { pane, entry, path: pane.path, session: sessionId }
+          dragged = { pane, entry, path: pane.path, session: id, epoch }
           event.dataTransfer.effectAllowed = 'copy'
           event.dataTransfer.setData('text/plain', entry.name)
         })
-        button.addEventListener('dragend', () => { dragged = undefined })
+        button.addEventListener('dragend', () => { dragged = null })
         button.addEventListener('click', () => {
           pane.list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false')
           button.setAttribute('aria-pressed', 'true')
@@ -86,7 +143,7 @@ window.createSftpPanel = function createSftpPanel(call, showTerminal) {
       }
       pane.more.hidden = pane.offset === null
     } catch (error) {
-      if (sequence === pane.sequence && id === sessionId) report(error)
+      if (epoch === projectEpoch && sequence === pane.sequence && id === session?.id) report(error)
     }
   }
 
@@ -98,7 +155,7 @@ window.createSftpPanel = function createSftpPanel(call, showTerminal) {
   for (const pane of panes) {
     pane.go.addEventListener('click', () => void browse(pane, pane.input.value))
     pane.input.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return
+      if (event.isComposing || event.keyCode === 229 || event.key !== 'Enter') return
       event.preventDefault()
       void browse(pane, pane.input.value)
     })
@@ -107,7 +164,8 @@ window.createSftpPanel = function createSftpPanel(call, showTerminal) {
       void browse(pane, cut === 0 ? '/' : cut < 0 ? '.' : pane.path.slice(0, cut))
     })
     pane.more.addEventListener('click', () => void browse(pane, pane.path, true))
-    const canDrop = () => dragged && dragged.pane !== pane && dragged.session === sessionId && !job && !starting
+    const canDrop = () => dragged && dragged.pane !== pane && dragged.session === session?.id &&
+      dragged.epoch === projectEpoch && !job && !starting
     pane.list.addEventListener('dragover', (event) => {
       if (!canDrop()) return
       event.preventDefault()
@@ -117,44 +175,72 @@ window.createSftpPanel = function createSftpPanel(call, showTerminal) {
       if (!canDrop()) return
       event.preventDefault()
       const source = dragged
-      dragged = undefined
+      dragged = null
       void transfer(source.pane.side === 'local' ? 'upload' : 'download', source)
     })
   }
 
-  function show(showFiles) {
+  function renderViewVisibility() {
+    const showFiles = activeView === 'files' && Boolean(session?.id)
     files.hidden = !showFiles
-    element('terminal').hidden = showFiles
+    el('terminal-panel').hidden = showFiles || !session?.id
     terminalTab.setAttribute('aria-pressed', String(!showFiles))
     filesTab.setAttribute('aria-pressed', String(showFiles))
     if (showFiles) {
-      void browse(local, local.path)
-      void browse(remote, remote.path)
-    } else showTerminal()
+      const sftpEnabled = Boolean(session?.sftp)
+      filesGate.hidden = sftpEnabled
+      filesWorkspace.hidden = !sftpEnabled
+      if (sftpEnabled) {
+        if (!local.loadedOnce) void browse(local, local.path)
+        if (!remote.loadedOnce) void browse(remote, remote.path)
+      }
+    } else if (session?.id) {
+      onShowTerminal?.()
+    }
   }
-  terminalTab.addEventListener('click', () => show(false))
-  filesTab.addEventListener('click', () => show(true))
 
-  const closeDialog = element('file-dialog-cancel')
-  const dialogInput = element('file-dialog-name')
-  const confirmDialog = element('file-dialog-confirm')
+  terminalTab.addEventListener('click', () => {
+    activeView = 'terminal'
+    renderViewVisibility()
+  })
+  filesTab.addEventListener('click', () => {
+    activeView = 'files'
+    renderViewVisibility()
+  })
+  openSftpBtn?.addEventListener('click', async () => {
+    if (!session) return
+    openSftpBtn.disabled = true
+    try {
+      await onOpenSftpSession?.(session)
+    } finally {
+      openSftpBtn.disabled = false
+    }
+  })
+
+  const closeDialog = el('file-dialog-cancel')
+  const dialogInput = el('file-dialog-name')
+  const confirmDialog = el('file-dialog-confirm')
   closeDialog.addEventListener('click', () => dialog.close('cancel'))
   function acceptDialog() {
     if (dialogInput.reportValidity()) dialog.close('confirm')
   }
   confirmDialog.addEventListener('click', acceptDialog)
   dialogInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') acceptDialog()
+    if (event.isComposing || event.keyCode === 229) return
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      acceptDialog()
+    }
   })
 
   function confirm(message, { initial, content } = {}) {
     if (dialog.open) return Promise.resolve(null)
-    const pre = element('file-dialog-preview')
+    const pre = el('file-dialog-preview')
     dialog.returnValue = ''
-    element('file-dialog-text').textContent = message
+    el('file-dialog-text').textContent = message
     dialogInput.value = initial ?? ''
     dialogInput.required = initial !== undefined
-    element('file-dialog-name-label').hidden = initial === undefined
+    el('file-dialog-name-label').hidden = initial === undefined
     pre.hidden = content === undefined
     pre.textContent = content ?? ''
     confirmDialog.hidden = content !== undefined
@@ -164,58 +250,77 @@ window.createSftpPanel = function createSftpPanel(call, showTerminal) {
       }, { once: true })
       dialog.showModal()
       if (initial !== undefined) dialogInput.focus()
+      else if (!confirmDialog.hidden) confirmDialog.focus()
       else closeDialog.focus()
     })
   }
 
   async function transfer(direction, source) {
-    const id = sessionId
+    const id = session?.id
+    const epoch = projectEpoch
     const from = direction === 'upload' ? local : remote
     const to = direction === 'upload' ? remote : local
     const entry = source?.entry ?? from.current
-    if (!id || job || starting || entry?.kind !== 'file') return
+    if (!id || !session?.sftp || job || starting || entry?.kind !== 'file') return
     const name = entry.name
     const sourcePath = joined(source?.path ?? from.path, name)
     const targetPath = joined(to.path, name)
     starting = true
     setTools()
     try {
-      const action = await confirm(t(direction === 'upload' ? 'Upload to {0}?' : 'Download to {0}?', targetPath))
-      if (action === null || id !== sessionId) return
-      const options = { sessionId: id, direction,
+      const promptMsg = direction === 'upload'
+        ? t('Upload from project “{0}” to remote “{1}”?', sourcePath, targetPath)
+        : t('Download from remote “{0}” to project “{1}”?', sourcePath, targetPath)
+      const action = await confirm(promptMsg)
+      if (action === null || epoch !== projectEpoch || id !== session?.id) return
+      const options = {
+        sessionId: id,
+        direction,
         localPath: direction === 'upload' ? sourcePath : targetPath,
-        remotePath: direction === 'upload' ? targetPath : sourcePath }
-      // Default to exclusive creation; a deliberate second confirmation enables replacement.
-      const existing = Array.from(to.list.children).some((button) => button.textContent === name)
+        remotePath: direction === 'upload' ? targetPath : sourcePath,
+      }
+      const existing = Array.from(to.list.children).some((button) => button.dataset.entryName === name)
       if (existing) {
-        if ((await confirm(t('Replace {0}?', targetPath))) === null || id !== sessionId) return
+        if ((await confirm(t('Replace existing file “{0}”?', targetPath))) === null ||
+            epoch !== projectEpoch || id !== session?.id) return
         options.overwrite = true
       }
       const created = await call('start_file_transfer', options)
-      job = { id: created.id, session: id, target: to }
+      if (epoch !== projectEpoch || id !== session?.id) return
+      job = { id: created.id, session: id, target: to, epoch }
+      setStatus(t('running') + ' · ' + t('{0} bytes', '0'), 'running')
       void poll(job)
-    } catch (error) { report(error) } finally { starting = false; setTools() }
+    } catch (error) {
+      if (epoch === projectEpoch) report(error)
+    } finally {
+      starting = false
+      setTools()
+    }
   }
 
   async function poll(current) {
     try {
       const result = await call('file_transfer_status', { transferId: current.id })
-      if (job !== current) return
+      if (job !== current || current.epoch !== projectEpoch) return
       const suffix = result.remoteMayContainPartial ? ' · ' + t('The remote destination may contain partial data.') : ''
-      setStatus(t(result.code ?? result.state) + ' · ' + t('{0} bytes', result.bytes.toLocaleString()) + suffix)
+      const label = result.code ? t(result.code) : t(result.state)
+      setStatus(label + ' · ' + t('{0} bytes', result.bytes.toLocaleString()) + suffix, result.state)
       if (result.state === 'running' || result.state === 'cancelling') {
         timer = setTimeout(() => void poll(current), 250)
         return
       }
-      job = undefined
+      job = null
       setTools()
-      if (current.session === sessionId) void browse(current.target, current.target.path)
+      if (current.session === session?.id && current.epoch === projectEpoch) {
+        void browse(current.target, current.target.path)
+      }
     } catch (error) {
-      if (job !== current) return
-      if (error.message === 'SFTP_TRANSFER_NOT_FOUND') {
-        job = undefined
+      if (job !== current || current.epoch !== projectEpoch) return
+      const code = error.code || error.message
+      if (code === 'SFTP_TRANSFER_NOT_FOUND' || code === 'HOST_PROJECT_CHANGED' || code === 'HOST_NOT_AUTHORIZED') {
+        job = null
         setTools()
-        setStatus('The file transfer is no longer available. Refresh the destination before retrying.')
+        setStatus('The file transfer is no longer available. Refresh the destination before retrying.', 'error')
         return
       }
       report(error)
@@ -235,49 +340,100 @@ window.createSftpPanel = function createSftpPanel(call, showTerminal) {
   })
 
   async function remoteAction(action) {
-    const id = sessionId
+    const id = session?.id
+    const epoch = projectEpoch
     const entry = remote.current
-    if (!id || action !== 'mkdir' && !entry) return
+    if (!id || !session?.sftp || (action !== 'mkdir' && !entry)) return
     try {
       const path = entry && joined(remote.path, entry.name)
       if (action === 'preview') {
         const result = await call('sftp_read_text', { sessionId: id, remotePath: path })
-        if (id === sessionId) await confirm(path + (result.truncated ? ' · ' + t('Preview truncated') : ''), { content: result.text })
+        if (epoch === projectEpoch && id === session?.id) {
+          await confirm(path + (result.truncated ? ' · ' + t('Preview truncated') : ''), { content: result.text })
+        }
         return
       }
       if (action === 'delete') {
-        if ((await confirm(t('Delete {0}?', path))) === null || id !== sessionId) return
+        if ((await confirm(t('Delete {0}?', path))) === null || epoch !== projectEpoch || id !== session?.id) return
         await call('sftp_delete', { sessionId: id, remotePath: path })
       } else {
         const name = await confirm(action === 'mkdir' ? t('Create a remote folder') : t('Rename {0}', path),
           { initial: action === 'mkdir' ? '' : entry.name })
-        if (name === null || id !== sessionId) return
-        if (!name || name === '.' || name === '..' || /[/\\\0]/.test(name)) throw new Error('Enter a single file or folder name.')
+        if (name === null || epoch !== projectEpoch || id !== session?.id) return
+        if (!name || name === '.' || name === '..' || /[/\\\0]/.test(name)) {
+          throw new Error('Enter a single file or folder name.')
+        }
         const target = joined(remote.path, name)
         if (action === 'mkdir') await call('sftp_mkdir', { sessionId: id, remotePath: target })
         else await call('sftp_rename', { sessionId: id, remotePath: path, newPath: target })
       }
-      if (id === sessionId) void browse(remote, remote.path)
-    } catch (error) { report(error) }
+      if (epoch === projectEpoch && id === session?.id) void browse(remote, remote.path)
+    } catch (error) {
+      if (epoch === projectEpoch) report(error)
+    }
   }
 
   for (const action of ['preview', 'new', 'rename', 'delete']) {
-    element('remote-' + action).addEventListener('click', () => void remoteAction(action === 'new' ? 'mkdir' : action))
+    el('remote-' + action).addEventListener('click', () => void remoteAction(action === 'new' ? 'mkdir' : action))
   }
   window.addEventListener('pagehide', () => clearTimeout(timer), { once: true })
+
   return {
-    session(id) {
-      if (sessionId === id) return
-      sessionId = id
-      filesTab.disabled = !id
-      for (const pane of panes) {
-        pane.path = pane.input.value = '.'
-        pane.current = undefined
-        pane.list.replaceChildren()
+    setSession(nextSession) {
+      const prevId = session?.id ?? ''
+      const nextId = nextSession?.id ?? ''
+      session = nextSession ? { ...nextSession } : null
+      filesTab.disabled = !nextId
+      if (prevId !== nextId) {
+        clearTimeout(timer)
+        job = null
+        starting = false
+        for (const pane of panes) {
+          pane.sequence++
+          pane.path = pane.input.value = '.'
+          pane.offset = null
+          pane.current = undefined
+          pane.loadedOnce = false
+          pane.list.replaceChildren()
+          pane.more.hidden = true
+        }
+        setStatus('')
+        if (!nextId) activeView = 'terminal'
       }
       setTools()
-      if (!id) show(false)
-      else if (!files.hidden) show(true)
+      renderViewVisibility()
+    },
+    setSubView(view) {
+      activeView = view === 'files' ? 'files' : 'terminal'
+      renderViewVisibility()
+    },
+    getSubView: () => activeView,
+    clearProject(nextEpoch) {
+      projectEpoch = nextEpoch
+      clearTimeout(timer)
+      if (dialog.open) dialog.close('cancel')
+      session = null
+      job = null
+      starting = false
+      dragged = null
+      activeView = 'terminal'
+      for (const pane of panes) {
+        pane.sequence++
+        pane.path = pane.input.value = '.'
+        pane.offset = null
+        pane.current = undefined
+        pane.loadedOnce = false
+        pane.list.replaceChildren()
+        pane.more.hidden = true
+      }
+      filesTab.disabled = true
+      setStatus('')
+      setTools()
+      renderViewVisibility()
+    },
+    rerenderLocale() {
+      setTools()
+      renderViewVisibility()
     },
   }
 }

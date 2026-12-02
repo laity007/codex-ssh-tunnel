@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -77,8 +77,23 @@ export class HostStore {
     this.db.close()
   }
 
+  getSetting(name) {
+    return this.db.prepare('SELECT value FROM settings WHERE name = ?').get(name)?.value
+  }
+
+  setSetting(name, value) {
+    if (value === null || value === undefined) {
+      this.db.prepare('DELETE FROM settings WHERE name = ?').run(name)
+      return
+    }
+    this.db.prepare(`
+      INSERT INTO settings (name, value) VALUES (?, ?)
+      ON CONFLICT(name) DO UPDATE SET value = excluded.value
+    `).run(name, String(value))
+  }
+
   getCodexExecutable() {
-    return this.db.prepare("SELECT value FROM settings WHERE name = 'codexExecutable'").get()?.value
+    return this.getSetting('codexExecutable')
   }
 
   getBrokerKey() {
@@ -96,10 +111,7 @@ export class HostStore {
 
   setCodexExecutable(path) {
     if (typeof path !== 'string' || !isAbsolute(path)) throw new TypeError('Expected an absolute Codex path')
-    this.db.prepare(`
-      INSERT INTO settings (name, value) VALUES ('codexExecutable', ?)
-      ON CONFLICT(name) DO UPDATE SET value = excluded.value
-    `).run(path)
+    this.setSetting('codexExecutable', path)
   }
 
   transaction(operation) {
@@ -114,7 +126,7 @@ export class HostStore {
     }
   }
 
-  saveHost(input, protectedSecret) {
+  saveHost(input, protectedSecret, { expectedEndpointVersion = null } = {}) {
     const { name, host, port, username, authMethod, identityFile } = normalizeHost(input)
     if (protectedSecret != null && !(protectedSecret instanceof Uint8Array)) {
       throw new TypeError('Expected protected credential bytes')
@@ -131,6 +143,9 @@ export class HostStore {
 
       const old = this.db.prepare('SELECT * FROM hosts WHERE id = ?').get(input.id)
       if (!old) throw new HostStoreError('HOST_NOT_FOUND')
+      if (expectedEndpointVersion != null && old.endpoint_version !== expectedEndpointVersion) {
+        throw new HostStoreError('HOST_CONFLICT', 'Host settings changed before save.')
+      }
       const newEndpoint = old.address !== host || old.port !== port || old.username !== username
       const newAuth = old.auth_method !== authMethod || old.identity_file !== identityFile
       const connectionChanged = newEndpoint || newAuth || protectedSecret !== undefined
@@ -153,8 +168,133 @@ export class HostStore {
   listManagedHosts() {
     return this.db.prepare(`
       SELECT ${hostSummaryFields}, h.identity_file AS identityFile, h.secret IS NOT NULL AS hasSecret,
-        h.fingerprint FROM hosts h ORDER BY h.name, h.id
+        h.fingerprint, h.endpoint_version AS endpointVersion
+      FROM hosts h ORDER BY h.name, h.id
     `).all().map(toManagedHost)
+  }
+
+  listManagedSnapshot(projectRoot = null) {
+    if (projectRoot !== null && !isAbsolute(projectRoot)) {
+      throw new TypeError('Expected a canonical project directory')
+    }
+    const hosts = this.db.prepare(`
+      SELECT ${hostSummaryFields}, h.identity_file AS identityFile, h.secret IS NOT NULL AS hasSecret,
+        h.fingerprint, h.endpoint_version AS endpointVersion,
+        (SELECT COUNT(*) FROM grants g WHERE g.host_id = h.id) AS grantsCount
+      FROM hosts h ORDER BY h.name, h.id
+    `).all()
+    const grantedIds = projectRoot === null ? new Set() : new Set(
+      this.db.prepare('SELECT host_id AS id FROM grants WHERE project_root = ?').all(projectRoot).map(({ id }) => id),
+    )
+    return {
+      projectRoot,
+      grantToken: projectRoot === null ? null : this.projectGrantToken(projectRoot),
+      hosts: hosts.map((row) => ({
+        ...toManagedHost(row),
+        endpointVersion: row.endpointVersion,
+        grantsCount: row.grantsCount,
+        ...(projectRoot === null ? {} : { grantedToCurrent: grantedIds.has(row.id) }),
+      })),
+    }
+  }
+
+  hostImpact(hostId) {
+    const row = this.db.prepare(`
+      SELECT ${hostSummaryFields}, h.identity_file AS identityFile, h.secret IS NOT NULL AS hasSecret,
+        h.fingerprint, h.endpoint_version AS endpointVersion
+      FROM hosts h WHERE h.id = ?
+    `).get(hostId)
+    if (!row) throw new HostStoreError('HOST_NOT_FOUND')
+    const grants = this.listGrants(hostId)
+    return { ...toManagedHost(row), endpointVersion: row.endpointVersion, grants, grantsCount: grants.length }
+  }
+
+  projectGrantToken(projectRoot) {
+    if (!isAbsolute(projectRoot)) throw new TypeError('Expected a canonical project directory')
+    const ids = this.db.prepare('SELECT host_id AS id FROM grants WHERE project_root = ? ORDER BY host_id')
+      .all(projectRoot).map(({ id }) => id)
+    return createHash('sha256').update(JSON.stringify(ids)).digest('hex')
+  }
+
+  applyProjectGrants(projectRoot, {
+    grantHostIds = [], revokeHostIds = [], expectedGrantToken = null, expectedHostVersions = null,
+  } = {}) {
+    if (!isAbsolute(projectRoot)) throw new TypeError('Expected a canonical project directory')
+    const grants = [...new Set(grantHostIds)]
+    const revokes = [...new Set(revokeHostIds)]
+    const revokeSet = new Set(revokes)
+    if (grants.some((id) => revokeSet.has(id))) {
+      throw new HostStoreError('INVALID_GRANT_DIFF')
+    }
+    return this.transaction(() => {
+      if (expectedGrantToken != null && this.projectGrantToken(projectRoot) !== expectedGrantToken) {
+        throw new HostStoreError('GRANT_CONFLICT', 'Project authorizations changed before save.')
+      }
+      const touchedIds = [...new Set([...grants, ...revokes])]
+      for (const hostId of touchedIds) {
+        const row = this.db.prepare('SELECT id, endpoint_version AS version FROM hosts WHERE id = ?').get(hostId)
+        if (!row) {
+          if (grants.includes(hostId) || (expectedHostVersions && Object.hasOwn(expectedHostVersions, hostId))) {
+            throw new HostStoreError('HOST_NOT_FOUND')
+          }
+          continue
+        }
+        if (expectedHostVersions && Object.hasOwn(expectedHostVersions, hostId) &&
+            row.version !== expectedHostVersions[hostId]) {
+          throw new HostStoreError('HOST_CONFLICT', 'Host settings changed before save.')
+        }
+      }
+      const insertGrant = this.db.prepare(`
+        INSERT INTO grants (project_root, host_id, token) VALUES (?, ?, ?)
+        ON CONFLICT(project_root, host_id) DO NOTHING
+      `)
+      const deleteGrant = this.db.prepare('DELETE FROM grants WHERE project_root = ? AND host_id = ?')
+      let grantedCount = 0
+      let revokedCount = 0
+      for (const hostId of grants) {
+        grantedCount += insertGrant.run(projectRoot, hostId, randomUUID()).changes
+      }
+      for (const hostId of revokes) {
+        revokedCount += deleteGrant.run(projectRoot, hostId).changes
+      }
+      return {
+        projectRoot,
+        granted: grants,
+        revoked: revokes,
+        grantedCount,
+        revokedCount,
+        grantToken: this.projectGrantToken(projectRoot),
+      }
+    })
+  }
+
+  managedConnectionTarget(hostId) {
+    const row = this.db.prepare(`
+      SELECT id, name, address AS host, port, username, auth_method AS authMethod,
+        identity_file AS identityFile, secret, fingerprint, endpoint_version AS version
+      FROM hosts WHERE id = ?
+    `).get(hostId)
+    if (!row) throw new HostStoreError('HOST_NOT_FOUND')
+    return row
+  }
+
+  confirmHostFingerprint(hostId, expectedEndpointVersion, fingerprint) {
+    if (!fingerprintPattern.test(fingerprint)) throw new HostStoreError('INVALID_FINGERPRINT')
+    return this.transaction(() => {
+      const row = this.db.prepare('SELECT id, fingerprint, endpoint_version AS version FROM hosts WHERE id = ?')
+        .get(hostId)
+      if (!row || row.version !== expectedEndpointVersion) {
+        throw new HostStoreError('FINGERPRINT_CHALLENGE_UNAVAILABLE')
+      }
+      if (row.fingerprint !== fingerprint) {
+        this.db.prepare('UPDATE hosts SET fingerprint = ?, endpoint_version = endpoint_version + 1 WHERE id = ?')
+          .run(fingerprint, hostId)
+        this.db.prepare('DELETE FROM challenges WHERE host_id = ?').run(hostId)
+        return { id: hostId, fingerprint, endpointVersion: row.version + 1 }
+      }
+      this.db.prepare('DELETE FROM challenges WHERE host_id = ?').run(hostId)
+      return { id: hostId, fingerprint, endpointVersion: row.version }
+    })
   }
 
   listHosts(projectRoot) {

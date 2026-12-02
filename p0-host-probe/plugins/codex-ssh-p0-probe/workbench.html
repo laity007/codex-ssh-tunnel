@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSH V2 P0 Host Probe</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    font: 13px/1.45 system-ui, sans-serif;
+    --border: light-dark(#d4dbe4, #334155);
+    --panel: light-dark(#f6f8fb, #17202b);
+    --quiet: light-dark(#475569, #94a3b8);
+  }
+  body { margin: 0; padding: 12px; color: CanvasText; background: Canvas; }
+  main { display: grid; gap: 10px; max-width: 720px; }
+  h1 { margin: 0; font-size: 16px; }
+  h2 { margin: 0 0 6px; font-size: 13px; }
+  section { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; background: var(--panel); }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button, select, input, textarea {
+    font: inherit; color: CanvasText; background: Canvas;
+    border: 1px solid var(--border); border-radius: 5px; padding: 4px 8px;
+  }
+  button:enabled { cursor: pointer; }
+  button:disabled { opacity: 0.5; }
+  textarea, pre {
+    width: 100%; box-sizing: border-box; font: 12px/1.35 Consolas, monospace;
+    margin: 4px 0 0; padding: 6px; border: 1px solid var(--border); border-radius: 5px;
+    background: Canvas; overflow: auto; max-height: 180px; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .muted { color: var(--quiet); font-size: 12px; }
+</style>
+<main>
+  <header class="row" style="justify-content:space-between">
+    <div>
+      <h1>SSH V2 P0 Host Capability Probe</h1>
+      <div id="project-banner" class="muted">Initializing host bridge…</div>
+    </div>
+    <div class="row">
+      <button id="btn-refresh" type="button" disabled>Refresh context</button>
+      <label class="row muted"><input id="poll-toggle" type="checkbox"> Poll 2s</label>
+    </div>
+  </header>
+
+  <section>
+    <h2>1. Host Handshake &amp; Display Mode</h2>
+    <div class="row">
+      <button id="btn-fullscreen" type="button" disabled>ui/request-display-mode: fullscreen</button>
+      <button id="btn-inline" type="button" disabled>ui/request-display-mode: inline</button>
+    </div>
+    <pre id="handshake-out">(pending ui/initialize)</pre>
+  </section>
+
+  <section>
+    <h2>2. Catalog &amp; Visibility Probes</h2>
+    <div class="row">
+      <button id="btn-public" type="button" disabled>Call p0_public_summary</button>
+      <button id="btn-app-empty" type="button" disabled>Call p0_app_only_catalog (empty)</button>
+      <button id="btn-app-text" type="button" disabled>Call p0_app_only_catalog (canary text)</button>
+    </div>
+    <pre id="catalog-out">(no call yet)</pre>
+  </section>
+
+  <section>
+    <h2>3. Confirmation &amp; Elicitation Probes</h2>
+    <div class="row">
+      <label>Action
+        <select id="elicit-action">
+          <option value="grant">grant p0-host-gamma</option>
+          <option value="revoke">revoke p0-host-alpha</option>
+        </select>
+      </label>
+      <button id="btn-elicit-form" type="button" disabled>Prepare + Elicit (form)</button>
+      <button id="btn-elicit-openai" type="button" disabled>Prepare + Elicit (openaiForm)</button>
+      <button id="btn-elicit-url" type="button" disabled>Prepare + Elicit (url)</button>
+      <button id="btn-replay" type="button" disabled>Replay last pendingId</button>
+    </div>
+    <pre id="elicit-out">(no elicitation tested yet)</pre>
+  </section>
+
+  <section>
+    <h2>4. Synthetic Multiline Input Isolation Probe</h2>
+    <div class="muted">Uses only synthetic canary lines to verify whether UI input enters chat, history, or logs.</div>
+    <textarea id="secret-input" rows="3">-----BEGIN P0_CANARY_SYNTHETIC_PEM-----
+P0_CANARY_MULTILINE_PEM_LINE1
+P0_CANARY_MULTILINE_PEM_LINE2
+-----END P0_CANARY_SYNTHETIC_PEM-----</textarea>
+    <div class="row" style="margin-top:6px">
+      <button id="btn-secret-app" type="button" disabled>Submit via app-only tool</button>
+      <button id="btn-secret-elicit" type="button" disabled>Submit via elicitation form</button>
+    </div>
+    <pre id="secret-out">(not submitted yet)</pre>
+  </section>
+
+  <section>
+    <h2>5. Host Notifications &amp; Observation Log</h2>
+    <div class="row">
+      <button id="btn-export" type="button">Export JSON summary</button>
+      <button id="btn-clear-log" type="button">Clear log</button>
+    </div>
+    <pre id="event-log"></pre>
+  </section>
+</main>
+<script>
+(() => {
+  const el = (id) => document.getElementById(id)
+  const pending = new Map()
+  const events = []
+  let rpcId = 0
+  let lastProjectHash = null
+  let lastPendingId = null
+  let pollTimer = null
+  let handshakeResult = null
+
+  function log(type, data) {
+    const entry = { t: new Date().toISOString(), type, data }
+    events.unshift(entry)
+    if (events.length > 60) events.length = 60
+    el('event-log').textContent = events.map((e) => `${e.t} [${e.type}] ${JSON.stringify(e.data)}`).join('\n')
+  }
+
+  function send(msg) {
+    window.parent.postMessage({ jsonrpc: '2.0', ...msg }, '*')
+  }
+
+  function request(method, params, timeout = 30000) {
+    const id = ++rpcId
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id)
+        reject(new Error(`Timeout waiting for ${method}`))
+      }, timeout)
+      pending.set(id, (msg) => {
+        clearTimeout(timer)
+        if (msg.error) reject(new Error(JSON.stringify(msg.error)))
+        else resolve(msg.result)
+      })
+      send({ id, method, params })
+    })
+  }
+
+  async function callTool(name, args = {}) {
+    const started = performance.now()
+    const res = await request('tools/call', { name, arguments: args }, 130000)
+    const elapsedMs = Math.round(performance.now() - started)
+    log('tool_result', { name, elapsedMs, isError: Boolean(res?.isError), status: res?.structuredContent?.status })
+    return res
+  }
+
+  window.addEventListener('message', ({ source, data }) => {
+    if (source !== window.parent || data?.jsonrpc !== '2.0') return
+    if (typeof data.method === 'string') {
+      log('host_notification', { method: data.method, params: data.params })
+      if (data.method === 'ui/notifications/host-context-changed') {
+        void refreshContext('host-context-changed')
+      }
+      return
+    }
+    const settle = pending.get(data.id)
+    if (settle) {
+      pending.delete(data.id)
+      settle(data)
+    }
+  })
+
+  document.addEventListener('visibilitychange', () => {
+    log('visibilitychange', { state: document.visibilityState })
+    if (document.visibilityState === 'visible') void refreshContext('visibilitychange')
+  })
+  window.addEventListener('focus', () => log('window_focus', {}))
+  window.addEventListener('blur', () => log('window_blur', {}))
+
+  async function refreshContext(reason = 'manual') {
+    try {
+      const res = await callTool('p0_probe_context', {})
+      const sc = res?.structuredContent ?? {}
+      const changed = lastProjectHash !== null && sc.projectRootHash !== lastProjectHash
+      if (changed) log('project_switched_detected', { reason, from: lastProjectHash, to: sc.projectRootHash })
+      lastProjectHash = sc.projectRootHash ?? null
+      el('project-banner').textContent =
+        `Status: ${sc.status} | Project: ${sc.projectLabel || '-'} (${sc.projectName || '-'}) | Hash: ${sc.projectRootHash || '-'} | Grants: ${(sc.grantedHostIds || []).join(', ') || 'none'}`
+    } catch (error) {
+      el('project-banner').textContent = 'Context check failed: ' + error.message
+    }
+  }
+
+  async function requestMode(mode) {
+    try {
+      const res = await request('ui/request-display-mode', { mode })
+      log('display_mode_response', { requested: mode, res })
+      el('handshake-out').textContent = JSON.stringify({ handshakeResult, lastDisplayModeResponse: res }, null, 2)
+    } catch (error) {
+      log('display_mode_error', { requested: mode, error: error.message })
+      el('handshake-out').textContent = JSON.stringify({ handshakeResult, lastDisplayModeError: error.message }, null, 2)
+    }
+  }
+
+  async function runCatalog(name, args, label) {
+    try {
+      const res = await callTool(name, args)
+      el('catalog-out').textContent = `${label}:\n` + JSON.stringify(res, null, 2)
+    } catch (error) {
+      el('catalog-out').textContent = `${label} error:\n` + error.message
+    }
+  }
+
+  async function runElicit(mode, includeSecretField = false) {
+    try {
+      const action = el('elicit-action').value
+      const hostId = action === 'grant' ? 'p0-host-gamma' : 'p0-host-alpha'
+      const prep = await callTool('p0_prepare_pending', { hostId, action, ttlMs: 120000 })
+      const pendingId = prep?.structuredContent?.pendingId
+      lastPendingId = pendingId || lastPendingId
+      el('btn-replay').disabled = !lastPendingId
+      el('elicit-out').textContent = `Prepared pendingId=${pendingId}; awaiting elicitation (${mode})…`
+      const res = await callTool('p0_app_elicit_probe', { mode, pendingId, includeSecretField })
+      el('elicit-out').textContent = JSON.stringify({ prepared: prep?.structuredContent, elicitResult: res }, null, 2)
+      await refreshContext('after-elicit')
+    } catch (error) {
+      el('elicit-out').textContent = 'Elicitation error:\n' + error.message
+    }
+  }
+
+  el('btn-refresh').addEventListener('click', () => void refreshContext('button'))
+  el('poll-toggle').addEventListener('change', (ev) => {
+    clearInterval(pollTimer)
+    pollTimer = null
+    if (ev.target.checked) {
+      pollTimer = setInterval(() => {
+        if (document.visibilityState === 'visible') void refreshContext('poll-2s')
+      }, 2000)
+    }
+  })
+  el('btn-fullscreen').addEventListener('click', () => void requestMode('fullscreen'))
+  el('btn-inline').addEventListener('click', () => void requestMode('inline'))
+  el('btn-public').addEventListener('click', () => void runCatalog('p0_public_summary', {}, 'p0_public_summary'))
+  el('btn-app-empty').addEventListener('click', () => void runCatalog('p0_app_only_catalog', { contentMode: 'empty' }, 'p0_app_only_catalog(empty)'))
+  el('btn-app-text').addEventListener('click', () => void runCatalog('p0_app_only_catalog', { contentMode: 'canary_text' }, 'p0_app_only_catalog(canary_text)'))
+  el('btn-elicit-form').addEventListener('click', () => void runElicit('form', false))
+  el('btn-elicit-openai').addEventListener('click', () => void runElicit('openaiForm', false))
+  el('btn-elicit-url').addEventListener('click', () => void runElicit('url', false))
+  el('btn-replay').addEventListener('click', async () => {
+    if (!lastPendingId) return
+    try {
+      const res = await callTool('p0_commit_pending', { pendingId: lastPendingId, decision: 'accept' })
+      el('elicit-out').textContent = 'Replay result:\n' + JSON.stringify(res, null, 2)
+    } catch (error) {
+      el('elicit-out').textContent = 'Replay error:\n' + error.message
+    }
+  })
+  el('btn-secret-app').addEventListener('click', async () => {
+    try {
+      const res = await callTool('p0_app_submit_secret', {
+        label: 'p0-ui-app-tool',
+        multilineSecret: el('secret-input').value,
+      })
+      el('secret-out').textContent = JSON.stringify(res, null, 2)
+    } catch (error) {
+      el('secret-out').textContent = 'Secret probe error:\n' + error.message
+    }
+  })
+  el('btn-secret-elicit').addEventListener('click', async () => {
+    try {
+      const res = await callTool('p0_app_elicit_probe', {
+        mode: 'form',
+        includeSecretField: true,
+        message: 'Paste synthetic P0_CANARY_MULTILINE_PEM marker to test elicitation input isolation',
+      })
+      el('secret-out').textContent = JSON.stringify(res, null, 2)
+    } catch (error) {
+      el('secret-out').textContent = 'Elicitation secret error:\n' + error.message
+    }
+  })
+  el('btn-export').addEventListener('click', () => {
+    el('event-log').textContent = JSON.stringify({ handshakeResult, lastProjectHash, events }, null, 2)
+  })
+  el('btn-clear-log').addEventListener('click', () => {
+    events.length = 0
+    el('event-log').textContent = ''
+  })
+
+  request('ui/initialize', {
+    appInfo: { name: 'Codex SSH V2 P0 Host Probe', version: '0.0.2-p0' },
+    appCapabilities: {},
+    protocolVersion: '2026-01-26',
+  }).then((res) => {
+    handshakeResult = res
+    send({ method: 'ui/notifications/initialized' })
+    el('handshake-out').textContent = JSON.stringify(res, null, 2)
+    for (const id of ['btn-refresh', 'btn-fullscreen', 'btn-inline', 'btn-public', 'btn-app-empty',
+      'btn-app-text', 'btn-elicit-form', 'btn-elicit-openai', 'btn-elicit-url', 'btn-secret-app', 'btn-secret-elicit']) {
+      el(id).disabled = false
+    }
+    log('ui_initialized', { hostCapabilities: res?.hostCapabilities, hostContextKeys: Object.keys(res?.hostContext ?? {}) })
+    void refreshContext('initial')
+  }, (error) => {
+    el('handshake-out').textContent = 'ui/initialize failed: ' + error.message
+  })
+})()
+</script>
+</html>

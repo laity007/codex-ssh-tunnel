@@ -1,0 +1,11 @@
+{
+  "name": "codex-ssh-p0-probe-local",
+  "interface": { "displayName": "Codex SSH V2 P0 Host Probe" },
+  "plugins": [
+    {
+      "name": "codex-ssh-p0-probe",
+      "source": { "source": "local", "path": "./plugins/codex-ssh-p0-probe" },
+      "category": "Developer Tools"
+    }
+  ]
+}

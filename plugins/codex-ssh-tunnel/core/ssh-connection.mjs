@@ -11,12 +11,64 @@ export class SshConnectionError extends Error {
 }
 
 export async function openAuthorizedConnection({ store, secrets, lease, signal, timeout = 12000 }) {
+  return await connectSshTarget({
+    target: lease,
+    secrets,
+    signal,
+    timeout,
+    recheckBeforeReady: () => store.recheck(lease),
+    verifyHostKey: (fingerprint) => {
+      const status = store.observeFingerprint(lease, fingerprint)
+      if (status.status !== 'TRUSTED') {
+        throw new SshConnectionError(status.status, { challengeId: status.challengeId, fingerprint })
+      }
+    },
+  })
+}
+
+export async function openManagedTestConnection({
+  target, secrets, onUntrustedFingerprint, signal, timeout = 12000,
+}) {
+  return await connectSshTarget({
+    target,
+    secrets,
+    signal,
+    timeout,
+    verifyHostKey: (fingerprint) => {
+      if (target.fingerprint === fingerprint) return
+      const challenge = onUntrustedFingerprint?.(fingerprint)
+      throw new SshConnectionError(target.fingerprint ? 'HOST_KEY_CHANGED' : 'HOST_KEY_UNCONFIRMED',
+        challenge ? { challenge } : {})
+    },
+  })
+}
+
+export async function probeSshHostKey({ target, signal }) {
+  let fingerprint
+  try {
+    await connectSshTarget({
+      target,
+      signal,
+      verifyOnly: true,
+      verifyHostKey: (observed) => {
+        fingerprint = observed
+        // Stop during key exchange, before any authentication request.
+        throw new SshConnectionError('SSH_KEY_OBSERVED')
+      },
+    })
+  } catch (error) {
+    if (error.code !== 'SSH_KEY_OBSERVED') throw error
+  }
+  return fingerprint
+}
+
+async function connectSshTarget({ target, secrets, verifyHostKey, recheckBeforeReady, signal, timeout = 12000, verifyOnly = false }) {
   signal?.throwIfAborted()
-  store.recheck(lease)
-  const auth = await credentialsFor(lease, secrets)
+  recheckBeforeReady?.()
+  const auth = verifyOnly ? {} : await credentialsFor(target, secrets)
   try {
     signal?.throwIfAborted()
-    store.recheck(lease)
+    recheckBeforeReady?.()
     return await new Promise((resolve, reject) => {
       const client = new ssh2.Client()
       let verificationError
@@ -33,7 +85,7 @@ export async function openAuthorizedConnection({ store, secrets, lease, signal, 
       }
       const onReady = () => {
         try {
-          store.recheck(lease)
+          recheckBeforeReady?.()
           signal?.throwIfAborted()
         } catch (error) {
           fail(error)
@@ -54,17 +106,16 @@ export async function openAuthorizedConnection({ store, secrets, lease, signal, 
       signal?.addEventListener('abort', onAbort, { once: true })
       try {
         client.connect({
-          host: lease.host,
-          port: lease.port,
-          username: lease.username,
+          host: target.host,
+          port: target.port,
+          username: target.username,
           readyTimeout: timeout,
           ...auth,
           hostVerifier: (key) => {
             const fingerprint = 'SHA256:' + createHash('sha256').update(key).digest('base64').replace(/=$/, '')
             try {
-              const status = store.observeFingerprint(lease, fingerprint)
-              if (status.status === 'TRUSTED') return true
-              verificationError = new SshConnectionError(status.status)
+              verifyHostKey(fingerprint)
+              return true
             } catch (error) {
               verificationError = error
             }

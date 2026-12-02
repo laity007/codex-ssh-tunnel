@@ -4,13 +4,25 @@ import { BrokerClient } from '../core/broker-client.mjs'
 import { hostThreadId } from '../core/codex-context.mjs'
 import { acceptsArguments, sessionTools } from '../core/session-tools.mjs'
 import { filesAppTools, sftpTools } from '../core/sftp-tools.mjs'
+import { workbenchAppTools } from '../core/workbench-tools.mjs'
 import { demoSessionId, projectContext } from './context.mjs'
 
 const resourceUri = 'ui://codex-ssh-tunnel/m0-workbench'
 const terminalUri = 'ui://codex-ssh-tunnel/workbench'
 const mimeType = 'text/html;profile=mcp-app'
 const resource = { uri: resourceUri, name: 'SSH Workbench Probe', mimeType }
-const terminalResource = { uri: terminalUri, name: 'SSH Workbench', mimeType }
+const terminalResource = {
+  uri: terminalUri,
+  name: 'SSH Workbench',
+  mimeType,
+  _meta: {
+    ui: { prefersBorder: true },
+    'openai/ui': {
+      availableDisplayModes: ['inline', 'fullscreen'],
+      preferredDisplayMode: 'fullscreen',
+    },
+  },
+}
 const html = await readFile(new URL('./workbench.html', import.meta.url), 'utf8')
 const { version: pluginVersion } = JSON.parse(await readFile(new URL('../.codex-plugin/plugin.json', import.meta.url), 'utf8'))
 const broker = new BrokerClient()
@@ -62,8 +74,9 @@ const tools = [
   },
 ].filter(({ name }) => probeEnabled || !probeTools.has(name))
   .map((tool) => ({ ...tool, annotations: { readOnlyHint: true, openWorldHint: false } }))
-  .concat(sessionTools, sftpTools, filesAppTools)
-const remote = new Set([...sessionTools, ...sftpTools, ...filesAppTools].map(({ name }) => name))
+  .concat(sessionTools, sftpTools, filesAppTools, workbenchAppTools)
+const remote = new Set([...sessionTools, ...sftpTools, ...filesAppTools, ...workbenchAppTools].map(({ name }) => name))
+const appOnlySilent = new Set(workbenchAppTools.map(({ name }) => name))
 
 let clientAdvertisesRoots = false
 let terminalHtml
@@ -79,12 +92,12 @@ async function callTool(params, signal) {
     result = { status: 'WORKBENCH_READY' }
   } else if (remote.has(name)) {
     const threadId = hostThreadId(params._meta)
-    if (!threadId) return toolError('HOST_THREAD_MISSING')
+    if (!threadId) return toolError('HOST_THREAD_MISSING', undefined, undefined, appOnlySilent.has(name))
     try {
       result = await broker.call({ method: name, threadId, args }, signal)
     } catch (error) {
       return toolError(signal.aborted ? 'SSH_OPERATION_CANCELLED' : error.code, error.transfer,
-        probeEnabled ? error.diagnostic : undefined)
+        probeEnabled ? error.diagnostic : undefined, appOnlySilent.has(name))
     }
   } else if (name === 'list_hosts') {
     const { listProjectHosts } = await import('../core/host-tools.mjs')
@@ -105,14 +118,15 @@ async function callTool(params, signal) {
       result.hosts = allowed ? [{ id: 'demo', name: 'Local SSH fixture', host: 'demo.invalid' }] : []
     }
   }
-  return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] }
+  const content = appOnlySilent.has(name) ? [] : [{ type: 'text', text: JSON.stringify(result) }]
+  return { structuredContent: result, content }
 }
 
-function toolError(code, transfer, diagnostic) {
+function toolError(code, transfer, diagnostic, silent = false) {
   const status = /^[A-Z][A-Z0-9_]{3,60}$/.test(code ?? '') ? code : 'SSH_OPERATION_FAILED'
   const result = transfer ? { status, ...transfer } : { status }
   if (diagnostic) result.diagnostic = diagnostic
-  return { isError: true, structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] }
+  return { isError: true, structuredContent: result, content: silent ? [] : [{ type: 'text', text: JSON.stringify(result) }] }
 }
 
 async function dispatch(message, signal) {

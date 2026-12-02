@@ -32,20 +32,35 @@ export class SessionRegistry {
     return this.#records.size
   }
 
-  async create(projectRoot, { hostId, mode = 'reuse' }, signal) {
+  countForHost(hostId) {
+    this.revalidate()
+    let count = 0
+    for (const record of this.#records.values()) {
+      if (record.lease.id === hostId) count++
+    }
+    return count
+  }
+
+  async create(projectRoot, { hostId, mode = 'reuse', sftp = true }, signal) {
     signal?.throwIfAborted()
     if (!['reuse', 'new', 'existing'].includes(mode)) throw new SshConnectionError('INVALID_SESSION_MODE')
+    if (typeof sftp !== 'boolean') throw new SshConnectionError('INVALID_SFTP_OPTION')
     const lease = this.#store.connection(projectRoot, hostId)
+    const reuseKey = `${lease.token}:${sftp}`
     if (mode !== 'new') {
       this.revalidate()
-      const existing = [...this.#records.values()].find((record) => record.lease.token === lease.token &&
+      const authorized = [...this.#records.values()].filter((record) => record.lease.token === lease.token &&
         record.lease.version === lease.version && record.state === 'connected')
+      const existing = authorized.find((record) => record.sftp === sftp)
       if (existing) {
         existing.lastUsedAt = Date.now()
         return { ...describe(existing), reused: true }
       }
-      if (mode === 'existing') throw new SshConnectionError('SSH_SESSION_NOT_FOUND')
-      const pending = this.#pendingReuse.get(lease.token)
+      if (mode === 'existing') {
+        if (authorized.length > 0) throw new SshConnectionError('SSH_SESSION_CAPABILITY_MISMATCH')
+        throw new SshConnectionError('SSH_SESSION_NOT_FOUND')
+      }
+      const pending = this.#pendingReuse.get(reuseKey)
       if (pending) {
         const record = await pending
         signal?.throwIfAborted()
@@ -57,6 +72,7 @@ export class SessionRegistry {
     const record = {
       id: randomUUID(),
       lease: { id: lease.id, projectRoot, token: lease.token, version: lease.version },
+      sftp,
       createdAt: Date.now(),
       lastUsedAt: Date.now(),
       state: 'connecting',
@@ -69,7 +85,7 @@ export class SessionRegistry {
     }
     this.#records.set(record.id, record)
     const connect = this.#attach(record, lease, signal)
-    if (mode === 'reuse') this.#pendingReuse.set(lease.token, connect)
+    if (mode === 'reuse') this.#pendingReuse.set(reuseKey, connect)
     try {
       await connect
       return { ...describe(record), reused: false }
@@ -77,8 +93,8 @@ export class SessionRegistry {
       this.#remove(record, error)
       throw error
     } finally {
-      if (mode === 'reuse' && this.#pendingReuse.get(lease.token) === connect) {
-        this.#pendingReuse.delete(lease.token)
+      if (mode === 'reuse' && this.#pendingReuse.get(reuseKey) === connect) {
+        this.#pendingReuse.delete(reuseKey)
       }
     }
   }
@@ -99,8 +115,14 @@ export class SessionRegistry {
     return result
   }
 
-  async useSftp(projectRoot, sessionId, execute, signal) {
+  assertSftp(projectRoot, sessionId) {
     const record = this.#record(projectRoot, sessionId)
+    if (!record.sftp) throw new SshConnectionError('SFTP_DISABLED')
+    return record
+  }
+
+  async useSftp(projectRoot, sessionId, execute, signal) {
+    const record = this.assertSftp(projectRoot, sessionId)
     const client = this.#activeClient(record)
     const active = operationSignal(record.controller.signal, signal)
     const recheck = () => {
@@ -314,7 +336,7 @@ export class SessionRegistry {
 
 function describe(record) {
   return {
-    id: record.id, hostId: record.lease.id, state: record.state, createdAt: record.createdAt,
+    id: record.id, hostId: record.lease.id, state: record.state, sftp: record.sftp, createdAt: record.createdAt,
     generation: record.generation, reconnectAttempt: record.retry,
     terminal: record.terminal, terminalExit: record.terminalExit ?? null, ...record.size,
   }

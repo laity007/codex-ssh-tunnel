@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "codex_ssh_p0_probe": {
+      "command": "node",
+      "args": ["./server.mjs"],
+      "cwd": ".",
+      "env_vars": [
+        "CODEX_HOME",
+        "CODEX_SSH_P0_PROBE_CONFIG",
+        "CODEX_SSH_P0_PROBE_LOG",
+        "CODEX_SSH_P0_PROBE_CODEX"
+      ]
+    }
+  }
+}

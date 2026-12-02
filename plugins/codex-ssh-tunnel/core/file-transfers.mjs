@@ -30,6 +30,14 @@ export class FileTransfers {
     return snapshot(this.#find(root, id))
   }
 
+  list(root) {
+    const items = []
+    for (const job of this.#jobs.values()) {
+      if (job.root === root) items.push(snapshot(job))
+    }
+    return items
+  }
+
   cancel(root, id) {
     const job = this.#find(root, id)
     if (job.state === 'running') {

@@ -2,16 +2,25 @@
 param([string]$CodexExecutable)
 
 $ErrorActionPreference = 'Stop'
-if (-not $CodexExecutable) { $CodexExecutable = (Get-Command codex.exe -CommandType Application -TotalCount 1).Source }
-$node = (Get-Command node.exe -CommandType Application -TotalCount 1).Source
-$runtimeVersion = [version]((& $node --version).TrimStart('v'))
-if ($LASTEXITCODE -ne 0 -or $runtimeVersion -lt [version]'22.13') { throw 'Node.js 22.13 or later is required.' }
+$runtimeHelper = Join-Path $PSScriptRoot 'plugins\codex-ssh-tunnel\manager\Resolve-Runtime.ps1'
+if (-not (Test-Path -LiteralPath $runtimeHelper -PathType Leaf)) {
+    $runtimeHelper = Join-Path (Split-Path -Parent $PSScriptRoot) 'plugins\codex-ssh-tunnel\manager\Resolve-Runtime.ps1'
+}
+. $runtimeHelper
+
+$CodexExecutable = Resolve-CodexExecutable -ExplicitPath $CodexExecutable
+$node = Resolve-NodeExecutable
 
 $marketplace = 'codex-ssh-tunnel-local'
 $plugin = "codex-ssh-tunnel@$marketplace"
 $root = (Resolve-Path -LiteralPath $PSScriptRoot).Path
 if (-not (Test-Path -LiteralPath (Join-Path $root '.agents\plugins\marketplace.json') -PathType Leaf)) {
-    throw 'Extract the complete marketplace package before running this installer.'
+    $parentRoot = (Resolve-Path -LiteralPath (Split-Path -Parent $root)).Path
+    if (Test-Path -LiteralPath (Join-Path $parentRoot '.agents\plugins\marketplace.json') -PathType Leaf) {
+        $root = $parentRoot
+    } else {
+        throw 'Extract the complete marketplace package before running this installer.'
+    }
 }
 
 $marketplaces = & $CodexExecutable plugin marketplace list --json
