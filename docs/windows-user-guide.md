@@ -53,6 +53,6 @@ node.exe .\plugins\codex-ssh-tunnel\core\stop-broker.mjs
 
 The script stops the local SSH service, removes the Codex plugin, and unregisters its marketplace. The extracted distribution and the local host data remain available to the user. The local database is stored under the account's `AppData\Local\codex-ssh-tunnel` directory. If you want to erase the saved hosts, grants, and encrypted credentials, remove that data separately after making any needed backup. Private keys are stored as file references and remain wherever you originally saved them.
 
-## Candidate compatibility
+## Release compatibility
 
 The tested automated environment is Windows 10 19045, Codex CLI 0.171.0-alpha.13.2 and Node.js 24.22.3. The suite installs into a temporary Codex configuration and exercises authorization, SSH terminal, SFTP and uninstall against a loopback SSH server. The package contains its JavaScript dependencies and license notices. The optional ssh2 CPU-detection addon is excluded. The project tracks real Codex Desktop acceptance and independent Linux/OpenSSH certification separately in the release record.
