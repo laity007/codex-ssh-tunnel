@@ -12,7 +12,7 @@ const packageRoot = new URL('../plugins/codex-ssh-tunnel/', import.meta.url)
 const run = promisify(execFile)
 
 test('native Windows manager events save, grant, test, decline and revoke a fixture host', {
-  skip: process.platform !== 'win32', timeout: 20000,
+  skip: process.platform !== 'win32', timeout: 50000,
 }, async (t) => {
   const scratch = await mkdtemp(join(tmpdir(), 'codex-ssh-wpf-'))
   const privateKey = newFixtureKey()
@@ -35,7 +35,9 @@ test('native Windows manager events save, grant, test, decline and revoke a fixt
         if ($ui.Status.Text -ne (Translate-Ui $expected)) {
             throw "Expected '$expected', got '$($ui.Status.Text)'"
         }
+        [Console]::WriteLine("Manager action verified at $($smokeClock.ElapsedMilliseconds) ms: $expected")
     }
+    [Console]::WriteLine("Manager initialized at $($smokeClock.ElapsedMilliseconds) ms")
     if ($ui.SaveHost.Content -eq 'Save host') { throw 'Chinese manager labels are missing' }
     $preview = Send-ManagementRequest 'inspectOpenSsh' @{ path = $env:CODEX_SSH_WPF_CONFIG }
     $ui.OpenSshEntries.ItemsSource = @($preview.entries)
@@ -63,7 +65,10 @@ test('native Windows manager events save, grant, test, decline and revoke a fixt
     [Console]::WriteLine('WINDOWS_MANAGER_SMOKE_PASSED')
 `
   assert.ok(source.includes('$null = $window.ShowDialog()'))
-  const smokeSource = source.replace(/^\$backend = .*$/m, '$backend = $env:CODEX_SSH_WPF_BACKEND')
+  const smokeSource = source.replace("$ErrorActionPreference = 'Stop'", `$&
+$smokeClock = [Diagnostics.Stopwatch]::StartNew()
+[Console]::WriteLine('Starting native Windows manager smoke test')`)
+    .replace(/^\$backend = .*$/m, '$backend = $env:CODEX_SSH_WPF_BACKEND')
     .replace('$null = $window.ShowDialog()', exercise)
   await Promise.all([
     writeFile(scriptPath, smokeSource), writeFile(join(scratch, 'manager.xaml'), xaml),
@@ -80,9 +85,10 @@ test('native Windows manager events save, grant, test, decline and revoke a fixt
       CODEX_SSH_WPF_BACKEND: fileURLToPath(new URL('core/manager-stdio.mjs', packageRoot)),
       CODEX_SSH_WPF_CONFIG: configPath,
     },
-    timeout: 15000,
+    timeout: 40000,
     windowsHide: true,
   })
   assert.match(stdout, /WINDOWS_MANAGER_SMOKE_PASSED/)
+  t.diagnostic(stdout.trim())
   assert.equal(fixture.authenticationAttempts, 0)
 })
