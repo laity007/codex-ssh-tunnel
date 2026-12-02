@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile, fork, spawn } from 'node:child_process'
-import { copyFile, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
@@ -123,6 +123,7 @@ test('the clean Codex profile completes SSH, SFTP, upgrade, rollback and uninsta
     let service
     let serviceExit
     let sshFixture
+    let sftpFixture
     t.after(async () => {
       if (child) {
         child.kill()
@@ -142,7 +143,8 @@ test('the clean Codex profile completes SSH, SFTP, upgrade, rollback and uninsta
       const privateKey = newFixtureKey()
       const identityFile = join(scratch, 'private-key-fixture')
       await writeFile(identityFile, privateKey)
-      sshFixture = await startLoopbackSsh({ privateKey, sftp: createSftpFixture() })
+      sftpFixture = createSftpFixture()
+      sshFixture = await startLoopbackSsh({ privateKey, sftp: sftpFixture })
       const database = new HostStore(join(localStore, 'hosts.sqlite'))
       try {
         if (isAbsolute(codex)) database.setCodexExecutable(codex)
@@ -207,7 +209,7 @@ supports_websockets = false
       await run(codex, ['plugin', 'marketplace', 'add', marketplace], { env, windowsHide: true })
       await run(codex, ['plugin', 'add', 'codex-ssh-tunnel@codex-ssh-tunnel-local'], { env, windowsHide: true })
     }
-    const startService = async (root = previousMarketplace) => {
+    const startService = async (root) => {
       const serviceProgram = join(root, 'plugins', 'codex-ssh-tunnel', 'core', 'broker-service.mjs')
       service = fork(serviceProgram, [], { env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
       serviceExit = once(service, 'exit')
@@ -217,7 +219,7 @@ supports_websockets = false
       ])
       assert.equal(ready, true, 'The packaged broker must initialize')
     }
-    if (savedHost) await startService()
+    if (savedHost) await startService(previousMarketplace)
     let stderr = ''
     let rpc
     const requireResult = async (method, params) => {
@@ -378,22 +380,18 @@ supports_websockets = false
       await requireResult('thread/resume', { threadId: threadC, cwd: projectA })
       const afterAppRestart = data(await call(threadC, 'list_sessions'))
       assert.ok(afterAppRestart.sessions.some(({ id }) => id === sessionBeforeMove))
-      service.disconnect()
-      await serviceExit
-      await startService()
-      assert.deepEqual(data(await call(threadC, 'list_sessions')), { sessions: [] })
+
       const persisted = data(await call(threadC, 'list_hosts'))
       assert.equal(persisted.hosts[0].id, savedHost)
       assert.equal(persisted.hosts[0].trusted, true)
-      const shutdownSession = data(await call(threadC, 'create_session', { hostId: savedHost }))
-      assert.equal(shutdownSession.state, 'connected')
       child.stdin.end()
       await exit
       for (const target of [marketplace, previousMarketplace]) {
         if (target === previousMarketplace) await runSetup(marketplace, 'Uninstall-Windows.ps1')
         await runSetup(target, 'Install-Windows.ps1')
         const stopped = await Promise.race([serviceExit, delay(5000, [], { ref: false })])
-        assert.equal(stopped[0], 0, 'Replacing the package must stop the previous broker')
+        assert.equal(stopped[0], 0, target === marketplace
+          ? 'The upgrade must stop the previous package broker' : 'The rollback must stop the current package broker')
         assert.equal(await realpath((await registeredMarketplace()).root), await realpath(target))
         await startService(target)
         await startApp()
@@ -405,7 +403,9 @@ supports_websockets = false
         assert.ok(workbench.contents[0].text.includes('data-version="' + expected + '"'))
         assert.deepEqual(data(await call(threadC, 'list_sessions')), { sessions: [] })
         assert.deepEqual(data(await call(threadC, 'list_hosts')).hosts, persisted.hosts)
-        assert.equal(data(await call(threadC, 'create_session', { hostId: savedHost })).state, 'connected')
+        const activeSession = data(await call(threadC, 'create_session', { hostId: savedHost }))
+        assert.equal(activeSession.state, 'connected')
+        if (target === marketplace) await verifyDownloadRecovery(activeSession.id)
         child.stdin.end()
         await exit
       }
@@ -429,5 +429,59 @@ supports_websockets = false
         assert.deepEqual(restored.listHosts(projectA), persisted.hosts)
         assert.ok((await loadBrokerKey(database)).equals(brokerKey), 'Backup must retain the DPAPI-protected broker key')
       } finally { restored.close() }
+    }
+
+    async function verifyDownloadRecovery(sessionId) {
+      const localPath = 'copy 中文.bin'
+      const originalBytes = await readFile(join(projectA, localPath))
+      const remotePath = '/crash.bin'
+      const remoteData = Buffer.alloc(96 * 1024, 0xb3)
+      const download = { sessionId, remotePath, localPath, overwrite: true }
+      // ssh2 can split one 32 KiB application read into multiple protocol reads.
+      const partialBytes = 32 * 1024
+      sftpFixture.set(remotePath, remoteData, { pauseAtOffset: partialBytes })
+      const transfer = data(await call(threadC, 'start_file_transfer', { direction: 'download', ...download }))
+      const progress = async () => data(await call(threadC, 'file_transfer_status', { transferId: transfer.id }))
+      const partFiles = async () => (await readdir(projectA)).filter((name) => /^\.codex-ssh-.*\.part$/.test(name))
+      let state = await progress()
+      const deadline = Date.now() + 5000
+      while (state.state === 'running' && state.bytes < partialBytes && Date.now() < deadline) {
+        await delay(20)
+        state = await progress()
+      }
+      assert.equal(state.state, 'running')
+      assert.equal(state.bytes, partialBytes, 'Crash must occur during a partial download')
+
+      const otherChat = (await requireResult('thread/start', { cwd: projectA })).thread.id
+      const { turn } = await requireResult('turn/start', {
+        threadId: otherChat, input: [{ type: 'text', text: 'Check which SSH fixture hosts this project can see.' }],
+      })
+      assert.equal((await awaitTurn(rpc, turn.id)).status, 'completed')
+      const concurrent = { sessionId, remotePath: '/sample 中文.bin', localPath: 'concurrent 中文.bin' }
+      assert.equal(data(await call(otherChat, 'sftp_download', concurrent)).bytes, originalBytes.length)
+      assert.deepEqual(await readFile(join(projectA, concurrent.localPath)), originalBytes)
+      const during = await progress()
+      assert.equal(during.state, 'running')
+      assert.equal(during.bytes, partialBytes)
+
+      const pending = await partFiles()
+      assert.equal(pending.length, 1)
+      assert.equal((await stat(join(projectA, pending[0]))).size, partialBytes)
+      assert.equal(service.kill('SIGKILL'), true)
+      await serviceExit
+      assert.deepEqual(await readFile(join(projectA, localPath)), originalBytes)
+      assert.deepEqual(await partFiles(), pending)
+
+      await startService(marketplace)
+      assert.deepEqual(data(await call(threadC, 'list_sessions')), { sessions: [] })
+      assert.equal((await call(threadC, 'read_session', { sessionId }))
+        .result?.structuredContent?.status, 'SSH_SESSION_NOT_FOUND')
+      const fresh = data(await call(threadC, 'create_session', { hostId: savedHost }))
+      assert.equal(fresh.state, 'connected')
+      sftpFixture.set(remotePath, remoteData)
+      assert.equal(data(await call(threadC, 'sftp_download', { ...download, sessionId: fresh.id })).bytes, remoteData.length)
+      assert.deepEqual(await readFile(join(projectA, localPath)), remoteData)
+      assert.deepEqual(await partFiles(), pending, 'Retry must leave the original crash residue available for inspection')
+      t.diagnostic('Two chats transferred concurrently. Broker crash preserved the old target and one partial file; retry succeeded.')
     }
   })

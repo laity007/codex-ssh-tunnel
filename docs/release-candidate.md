@@ -21,7 +21,7 @@ f8a1e0af4e4eec145ff81a823bc088957400e66aca4d695e1ca94eb8bc9bca41
 
 | Scope | Evidence |
 |---|---|
-| Windows 10 19045, Node.js 24.22.3, Codex CLI 0.171.0-alpha.13.2 | 20 tests pass using the expanded candidate. The actual installer and uninstaller run in the isolated user configuration. The test verifies SSH, SFTP, authorization, project switching, shared PTY, host and service restarts and preserved authorization data after uninstall. |
+| Windows 10 19045, Node.js 24.22.3, Codex CLI 0.171.0-alpha.13.2 | 20 tests passed, with one Linux-only test skipped. The actual installer and uninstaller run in the isolated user configuration. The suite verifies SSH, SFTP, authorization, project switching, shared PTY, host and service restarts and preserved authorization data after uninstall. [Stress and interruption results](m4-compatibility.md#稳定性验收) record simultaneous transfers in two chats and recovery from forced service termination. |
 | Windows package upgrade and rollback | The real `rc.8` and `rc.9` archives were installed in the same isolated Codex profile. Upgrade stopped the running broker, and Codex loaded the `rc.9` workbench. Rollback loaded the `rc.8` workbench. Both versions reconnected to the saved host using its existing grant and trusted fingerprint. Restoring a stopped-service database backup recovered the removed grant and preserved the DPAPI-protected broker key. |
 | Windows Server 2022 CI | 20 tests passed, with one Linux-only test skipped. The hosted runner reproduced a Windows PowerShell `Add-Type` stall in a Codex MCP process. Direct loading of the same .NET Framework system assembly restored the DPAPI operation and the entire isolated package test. [Passing run](https://github.com/laity007/codex-ssh-tunnel/actions/runs/46654564957) |
 | Archive contents | Marketplace, plugin and MCP manifests verified. Seven locked runtime dependencies and their license files retained. Optional CPU detection and vendored test fixtures excluded. Archive checks reject database, credential and private-key file names. The dependency audit reported zero known findings at build time. |
@@ -30,3 +30,12 @@ f8a1e0af4e4eec145ff81a823bc088957400e66aca4d695e1ca94eb8bc9bca41
 | Public release | Candidate is available locally. The stable version and public release are held until applicable acceptance evidence is complete. |
 
 Windows DPAPI protects passwords, passphrases and the local service pairing key. A consistent backup and restore uses the same Windows account and device. Revocation applies to future operations and outstanding sessions. Remote commands and bytes that have already reached the server retain their effects.
+
+## Clean Windows Desktop acceptance
+
+Status is pending. Use a fresh Windows user profile or Windows VM, two disposable local projects, and a test SSH host with a known fingerprint. Record the package SHA-256 and the Desktop, CLI, Node.js and Windows versions.
+
+1. Run the packaged installer, start Codex Desktop, and save a chat in each project. Open **SSH Workbench** from the side-panel new-tab menu.
+2. In the Windows manager, save the test host, confirm its fingerprint and grant it to project A. Check that A lists the host and B has no hosts. Exercise both the sidebar and a natural-language chat request.
+3. In project A, connect from the workbench. Type a unique marker and check that the model reads it from the same shared session. Upload and download a binary file with Unicode and spaces in its name, then compare SHA-256 hashes.
+4. Revoke the project's grant while the session is open. Check that it closes and a fresh connection is denied. Quit Desktop and the manager, run the packaged uninstaller, and reopen Desktop. Verify that a new chat no longer offers the workbench and that the manager's saved data remains on disk as documented.

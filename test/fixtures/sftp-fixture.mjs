@@ -9,7 +9,9 @@ export function createSftpFixture({ readDelay = 0 } = {}) {
   const normalize = (path) => posix.resolve('/', path)
   const attrs = (entry) => ({ mode: entry.directory ? 0o40755 : 0o100644, size: entry.data?.length ?? 0 })
   return {
-    set(path, data) { nodes.set(normalize(path), { data: Buffer.from(data) }) },
+    set(path, data, { pauseAtOffset } = {}) {
+      nodes.set(normalize(path), { data: Buffer.from(data), pauseAtOffset })
+    },
     attach(channel) {
       const handles = new Map()
       let ended = false
@@ -50,6 +52,7 @@ export function createSftpFixture({ readDelay = 0 } = {}) {
         const respond = () => {
           if (ended) return
           if (!entry) return failure(id)
+          if (entry.pauseAtOffset !== undefined && offset >= entry.pauseAtOffset) return
           if (offset >= entry.data.length) channel.status(id, status.EOF)
           else channel.data(id, entry.data.subarray(offset, offset + length))
         }

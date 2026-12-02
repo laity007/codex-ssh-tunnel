@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { performance } from 'node:perf_hooks'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { HostStore } from '../plugins/codex-ssh-tunnel/core/host-store.mjs'
@@ -98,6 +99,40 @@ test('SSH registry shares one PTY, preserves input and rejects old authorization
   assert.equal(large.success, true)
   assert.equal(large.truncated, true)
   assert.equal(Buffer.byteLength(large.stdout), 256 * 1024)
+
+  const burst = '持续输出😀'.repeat(2048)
+  const count = 64
+  const bytes = Buffer.byteLength(burst) * count
+  const rssBefore = process.memoryUsage.rss()
+  let peakRss = rssBefore
+  const started = performance.now()
+  for (let index = 0; index < count; index++) {
+    await sessions.send(projectA, { sessionId, input: burst })
+    peakRss = Math.max(peakRss, process.memoryUsage.rss())
+  }
+  const maxBytes = 64 * 1024
+  let page = await until(async () => {
+    const output = await sessions.read(projectA, { sessionId, cursor: echo.cursor, maxBytes })
+    return output.endCursor === echo.cursor + bytes && output
+  })
+  assert.equal(page.dropped, true)
+  const retainedBytes = page.endCursor - page.baseCursor
+  assert.ok(retainedBytes >= 512 * 1024 - 3 && retainedBytes <= 512 * 1024)
+  const retained = []
+  for (;;) {
+    assert.ok(Buffer.byteLength(page.text) <= maxBytes)
+    retained.push(page.text)
+    peakRss = Math.max(peakRss, process.memoryUsage.rss())
+    if (!page.hasMore) break
+    const cursor = page.cursor
+    page = await sessions.read(projectA, { sessionId, cursor, maxBytes })
+    assert.ok(page.cursor > cursor)
+    assert.equal(page.dropped, false)
+  }
+  const complete = Buffer.from(burst.repeat(count))
+  assert.deepEqual(Buffer.from(retained.join('')), complete.subarray(complete.length - retainedBytes))
+  t.diagnostic(JSON.stringify({ ptyBytes: bytes, retainedBytes, pages: retained.length,
+    elapsedMs: Math.round(performance.now() - started), rssBefore, peakRss }))
 
   fixture.disconnect()
   await until(() => sessions.list(projectA).find((record) => record.state === 'reconnecting'))
