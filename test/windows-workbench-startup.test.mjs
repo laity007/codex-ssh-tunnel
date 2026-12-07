@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -18,7 +18,7 @@ const uri = 'ui://codex-ssh-tunnel/workbench'
 test('installed Windows workbench starts twice without Node on PATH and lazily starts the broker', {
   skip: process.platform !== 'win32', timeout: 45000,
 }, async (t) => {
-  const scratch = await mkdtemp(join(tmpdir(), 'codex-ssh-workbench-cold-'))
+  const scratch = await realpath(await mkdtemp(join(tmpdir(), 'codex-ssh-workbench-cold-')))
   let stopBroker
   t.after(async () => {
     try {
