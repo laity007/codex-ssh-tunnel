@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { BrokerClient } from '../core/broker-client.mjs'
-import { hostThreadId } from '../core/codex-context.mjs'
+import { hostDraftCwd, hostThreadId, sandboxStateCapability, supportsDraftProject } from '../core/codex-context.mjs'
 import { acceptsArguments, sessionTools } from '../core/session-tools.mjs'
 import { filesAppTools, sftpTools } from '../core/sftp-tools.mjs'
 import { workbenchAppTools } from '../core/workbench-tools.mjs'
@@ -79,6 +79,7 @@ const remote = new Set([...sessionTools, ...sftpTools, ...filesAppTools, ...work
 const appOnlySilent = new Set(workbenchAppTools.map(({ name }) => name))
 
 let clientAdvertisesRoots = false
+let draftProjectSupported = false
 let terminalHtml
 
 async function callTool(params, signal) {
@@ -94,14 +95,15 @@ async function callTool(params, signal) {
     const threadId = hostThreadId(params._meta)
     if (!threadId) return toolError('HOST_THREAD_MISSING', undefined, undefined, appOnlySilent.has(name))
     try {
-      result = await broker.call({ method: name, threadId, args }, signal)
+      const draftCwd = hostDraftCwd(params._meta, draftProjectSupported)
+      result = await broker.call({ method: name, threadId, args, draftCwd }, signal)
     } catch (error) {
       return toolError(signal.aborted ? 'SSH_OPERATION_CANCELLED' : error.code, error.transfer,
         probeEnabled ? error.diagnostic : undefined, appOnlySilent.has(name))
     }
   } else if (name === 'list_hosts') {
     const { listProjectHosts } = await import('../core/host-tools.mjs')
-    result = await listProjectHosts(params._meta)
+    result = await listProjectHosts(params._meta, { draftCwd: hostDraftCwd(params._meta, draftProjectSupported) })
   } else {
     const context = await projectContext(params._meta)
     const allowed = context.status === 'AUTHORIZED'
@@ -134,7 +136,9 @@ async function dispatch(message, signal) {
   switch (message.method) {
     case 'initialize':
       clientAdvertisesRoots = Object.hasOwn(params?.capabilities ?? {}, 'roots')
-      return { protocolVersion: '2025-11-25', capabilities: { tools: {}, resources: {} },
+      draftProjectSupported = supportsDraftProject(params?.clientInfo)
+      return { protocolVersion: '2025-11-25',
+        capabilities: { tools: {}, resources: {}, experimental: { [sandboxStateCapability]: {} } },
         serverInfo: { name: 'codex-ssh-tunnel', version: pluginVersion } }
     case 'ping':
       return {}

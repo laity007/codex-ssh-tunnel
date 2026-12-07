@@ -1,9 +1,8 @@
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { BrokerError } from './broker-ipc.mjs'
-import { hostThreadId, readHostCwd } from './codex-context.mjs'
+import { hostThreadId, resolveHostProject } from './codex-context.mjs'
 import { HostStoreError } from './host-store.mjs'
-import { canonicalDirectory } from './local-storage.mjs'
 import { runNativeDialog } from './native-dialog.mjs'
 import { inspectOpenSshFile } from './openssh-config.mjs'
 import { FileTransfers } from './file-transfers.mjs'
@@ -17,7 +16,7 @@ const sftpMethods = new Set(sftpTools.map(({ name }) => name))
 const workbenchMethods = new Set(workbenchAppTools.map(({ name }) => name))
 const supportedLanguages = new Set(['auto', 'zh-CN', 'en'])
 
-export function createBrokerOperations({ store, sessions, secrets, lookup = readHostCwd, nativeDialog = runNativeDialog }) {
+export function createBrokerOperations({ store, sessions, secrets, lookup, nativeDialog = runNativeDialog }) {
   const transfers = new FileTransfers()
   const destinations = new Set()
   const claimDestination = (key) => {
@@ -55,7 +54,7 @@ export function createBrokerOperations({ store, sessions, secrets, lookup = read
     }
   }
 
-  return async ({ method, threadId, args }, signal) => {
+  return async ({ method, threadId, args, draftCwd }, signal) => {
     const id = hostThreadId({ threadId })
     if (!id) throw new BrokerError('HOST_THREAD_MISSING')
     signal.throwIfAborted()
@@ -64,16 +63,16 @@ export function createBrokerOperations({ store, sessions, secrets, lookup = read
       store.setSetting('v2.language', args.language)
       return { language: args.language }
     }
-    async function resolveRoot() {
+    async function resolveProject() {
       try {
-        return await canonicalDirectory(await lookup(id, store.getCodexExecutable()))
+        return await resolveHostProject(id, store.getCodexExecutable(), { lookup, draftCwd })
       } catch (error) {
         throw new BrokerError(error.code === 'HOST_CHAT_NOT_SAVED' ? error.code : 'HOST_PROJECT_UNAVAILABLE')
       }
     }
-    const root = await resolveRoot()
+    const { root, isDraft } = await resolveProject()
     async function verifyProject() {
-      if (await resolveRoot() !== root) throw new BrokerError('HOST_PROJECT_CHANGED')
+      if ((await resolveProject()).root !== root) throw new BrokerError('HOST_PROJECT_CHANGED')
     }
     signal.throwIfAborted()
     const runSftp = (name, callSignal, progress) => {
@@ -166,6 +165,7 @@ export function createBrokerOperations({ store, sessions, secrets, lookup = read
           projectName,
           threadId: id,
           codexExecutable: store.getCodexExecutable() ?? '',
+          ...(isDraft && { draftContext: { threadId: id, cwd: draftCwd } }),
         }
         let dialogRequest
         switch (args.action) {

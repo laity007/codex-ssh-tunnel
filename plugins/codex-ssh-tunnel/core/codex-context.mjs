@@ -1,12 +1,46 @@
 import { spawn } from 'node:child_process'
-import { isAbsolute } from 'node:path'
+import { readdir, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+import { canonicalDirectory } from './local-storage.mjs'
 
 const threadIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export function hostThreadId(meta) {
   const id = meta?.threadId
   return typeof id === 'string' && threadIdPattern.test(id) ? id : null
+}
+
+export const sandboxStateCapability = 'codex/sandbox-state'
+
+export function supportsDraftProject(clientInfo) {
+  if (clientInfo?.name !== 'codex-mcp-client' || typeof clientInfo.version !== 'string') return false
+  const version = /^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+)(?:\.(\d+))?)?$/.exec(clientInfo.version)
+  if (!version) return false
+  const [, major, minor, patch, phase, prerelease, revision = 0] = version
+  if (Number(major) > 0 || Number(minor) > 171) return true
+  if (Number(minor) < 171) return false
+  if (Number(patch) > 0 || phase !== 'alpha') return true
+  // Earlier clients have not been verified to replace the caller's metadata on app tool calls.
+  return Number(prerelease) > 13 || (Number(prerelease) === 13 && Number(revision) >= 2)
+}
+
+export function hostDraftCwd(meta, draftProjectSupported) {
+  if (!draftProjectSupported || !hostThreadId(meta)) return undefined
+  const uri = meta[sandboxStateCapability]?.sandboxCwd
+  const launcher = meta['codex/sandbox-launcher']?.codexExecutable
+  // The host installs both aliases and the launcher only for a verified local stdio peer.
+  if (typeof uri !== 'string' || !uri.startsWith('file://') || uri !== meta['codex/sandbox-state-meta']?.sandboxCwd ||
+      typeof launcher !== 'string' || !isAbsolute(launcher)) return undefined
+  try {
+    const url = new URL(uri)
+    if (url.protocol !== 'file:' || url.search || url.hash) return undefined
+    return fileURLToPath(url)
+  } catch {
+    return undefined
+  }
 }
 
 export class HostContextError extends Error {
@@ -25,10 +59,58 @@ export async function readHostCwd(threadId, executable) {
   }
 }
 
+export async function resolveHostProject(threadId, executable, { lookup = readHostCwd, draftCwd } = {}) {
+  let cwd
+  let isDraft = false
+  try {
+    cwd = await lookup(threadId, executable)
+  } catch (error) {
+    if (error.code !== 'HOST_CHAT_NOT_SAVED' || !draftCwd) throw error
+    cwd = draftCwd
+    isDraft = true
+  }
+  return { root: await canonicalDirectory(cwd), isDraft }
+}
+
+async function resolveReaderExecutable(executable) {
+  if (process.platform !== 'win32' || !isAbsolute(executable)) return executable
+  const binRoot = join(homedir(), 'AppData', 'Local', 'OpenAI', 'Codex', 'bin')
+  const [revision, name, extra] = relative(binRoot, executable).split(sep)
+  if (extra !== undefined || name?.toLowerCase() !== 'codex.exe' || !/^[a-f0-9]+$/i.test(revision)) {
+    return executable
+  }
+  try {
+    await stat(executable)
+    return executable
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+
+  // Desktop updates can remove a revision while its path is still saved.
+  // Codex need not be on the MCP process's PATH.
+  const entries = await readdir(binRoot, { withFileTypes: true }).catch((error) => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  const candidates = await Promise.all(entries
+    .filter((entry) => entry.isDirectory() && /^[a-f0-9]+$/i.test(entry.name))
+    .map(async (entry) => {
+      const path = join(binRoot, entry.name, 'codex.exe')
+      try {
+        const metadata = await stat(path)
+        if (metadata.isFile()) return { path, modified: metadata.mtimeMs }
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+    }))
+  return candidates.filter(Boolean).sort((a, b) => b.modified - a.modified)[0]?.path ?? 'codex'
+}
+
 export class CodexThreadReader {
   #connection
 
   async read(threadId, executable = 'codex') {
+    executable = await resolveReaderExecutable(executable)
     if (this.#connection?.executable !== executable) this.close()
     this.#connection ??= launchReader(executable)
     const connection = this.#connection

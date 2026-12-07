@@ -18,6 +18,7 @@ $package = [System.IO.Compression.ZipFile]::OpenRead($archive)
 try {
     $entryNames = $package.Entries.FullName.Replace('\','/')
     foreach ($required in '.agents/plugins/marketplace.json','plugins/codex-ssh-tunnel/.mcp.json',
+        'plugins/codex-ssh-tunnel/manager/Start-Mcp.cmd','plugins/codex-ssh-tunnel/manager/Start-Mcp.ps1',
         'Install-Windows.ps1','Uninstall-Windows.ps1','Open-Manager.ps1','dependencies.json','LICENSE','UPSTREAM-NOTICE') {
         if ($required -cnotin $entryNames) { throw "Missing archive entry: $required" }
     }

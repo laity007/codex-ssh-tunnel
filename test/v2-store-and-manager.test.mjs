@@ -159,7 +159,7 @@ test('zero-grant Host Library test connection verifies SHA-256 fingerprint witho
   })
 })
 
-test('manager-stdio rejects writes when Codex chat switches projects mid-dialog', {
+test('manager-stdio binds native grants to the approved draft and rejects a saved project switch', {
   timeout: 15000,
 }, async (t) => {
   const scratch = await mkdtemp(join(tmpdir(), 'codex-ssh-mgr-guard-'))
@@ -187,7 +187,11 @@ class Program {
         Console.Out.WriteLine("{\\"id\\":" + id + ",\\"result\\":{}}");
       } else if (line.Contains("\\"thread/read\\"")) {
         string cwd = File.ReadAllText(${JSON.stringify(cwdFile)}).Trim().Replace("\\\\", "\\\\\\\\");
-        Console.Out.WriteLine("{\\"id\\":" + id + ",\\"result\\":{\\"thread\\":{\\"id\\":\\"11111111-2222-4333-8444-555555555555\\",\\"cwd\\":\\"" + cwd + "\\"}}}");
+        if (cwd == "unsaved") {
+          Console.Out.WriteLine("{\\"id\\":" + id + ",\\"error\\":{\\"code\\":-32600,\\"message\\":\\"thread not loaded\\"}}");
+        } else {
+          Console.Out.WriteLine("{\\"id\\":" + id + ",\\"result\\":{\\"thread\\":{\\"id\\":\\"11111111-2222-4333-8444-555555555555\\",\\"cwd\\":\\"" + cwd + "\\"}}}");
+        }
       }
       Console.Out.Flush();
     }
@@ -213,7 +217,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     process.stdout.write(JSON.stringify({ id: msg.id, result: {} }) + '\\n');
   } else if (msg.method === 'thread/read') {
     const cwd = readFileSync(${JSON.stringify(cwdFile)}, 'utf8').trim();
-    process.stdout.write(JSON.stringify({ id: msg.id, result: { thread: { id: '11111111-2222-4333-8444-555555555555', cwd } } }) + '\\n');
+    const result = cwd === 'unsaved'
+      ? { error: { code: -32600, message: 'thread not loaded' } }
+      : { result: { thread: { id: '11111111-2222-4333-8444-555555555555', cwd } } };
+    process.stdout.write(JSON.stringify({ id: msg.id, ...result }) + '\\n');
   }
 }
 `)
@@ -221,14 +228,24 @@ for await (const line of createInterface({ input: process.stdin })) {
 
   t.after(() => rm(scratch, { recursive: true, force: true }))
   const canonA = await canonicalDirectory(projA)
+  const localStore = process.platform === 'win32'
+    ? join(scratch, 'AppData', 'Local', 'codex-ssh-tunnel') : join(scratch, 'codex-ssh-tunnel')
+  await mkdir(localStore, { recursive: true })
+  const dbPath = join(localStore, 'hosts.sqlite')
+  const seed = new HostStore(dbPath)
+  const hostId = seed.saveHost({ name: 'Native grant fixture', host: '127.0.0.1', port: 2222, username: 'fixture', identityFile: keyFile })
+  seed.close()
 
-  // Switch active thread cwd to B before sending applyProjectGrants guarded for A
-  await writeFile(cwdFile, projB)
   const stdioUrl = new URL('../plugins/codex-ssh-tunnel/core/manager-stdio.mjs', import.meta.url)
   const managerFile = decodeURIComponent(stdioUrl.pathname).replace(/^\/([A-Za-z]:)/, '$1')
-  const reply = await new Promise((resolve, reject) => {
+  const threadId = '11111111-2222-4333-8444-555555555555'
+  const draftContext = { threadId, cwd: canonA }
+  const request = (params, launchContext) => new Promise((resolve, reject) => {
     const child = execFile(process.execPath, [managerFile, fakeCodex], {
-      env: { ...process.env, USERPROFILE: scratch, HOME: scratch },
+      env: {
+        ...process.env, USERPROFILE: scratch, HOME: scratch,
+        CODEX_SSH_DIALOG_DRAFT_CONTEXT: launchContext ? JSON.stringify(launchContext) : '',
+      },
       windowsHide: true,
     }, (error, stdout) => {
       if (error) reject(error)
@@ -238,13 +255,31 @@ for await (const line of createInterface({ input: process.stdin })) {
       method: 'applyProjectGrants',
       params: {
         projectRoot: canonA,
-        grantHostIds: ['does-not-matter'],
+        grantHostIds: [hostId],
         revokeHostIds: [],
         expectedProjectRoot: canonA,
-        threadId: '11111111-2222-4333-8444-555555555555',
+        threadId,
         codexExecutable: fakeCodex,
+        ...params,
       },
     }) + '\n')
   })
-  assert.deepEqual(reply, { ok: false, code: 'HOST_PROJECT_CHANGED' })
+  await writeFile(cwdFile, 'unsaved')
+  assert.deepEqual(await request({ draftContext }), { ok: false, code: 'HOST_CHAT_NOT_SAVED' })
+  assert.deepEqual(await request({ projectRoot: projB }, draftContext), { ok: false, code: 'HOST_PROJECT_CHANGED' })
+  const granted = await request({}, draftContext)
+  assert.equal(granted.ok, true)
+  assert.equal(granted.result.grantedCount, 1)
+
+  // A formerly blank thread now has saved state in B, superseding the draft approval for A.
+  await writeFile(cwdFile, projB)
+  const revoke = { grantHostIds: [], revokeHostIds: [hostId] }
+  assert.deepEqual(await request(revoke, draftContext), { ok: false, code: 'HOST_PROJECT_CHANGED' })
+  assert.deepEqual(await request(revoke), { ok: false, code: 'HOST_PROJECT_CHANGED' })
+  const stored = new HostStore(dbPath, { readOnly: true })
+  try {
+    assert.deepEqual(stored.listGrants(hostId), [canonA])
+  } finally {
+    stored.close()
+  }
 })

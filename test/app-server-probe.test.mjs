@@ -8,7 +8,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { loadBrokerKey } from '../plugins/codex-ssh-tunnel/core/broker-config.mjs'
 import { HostStore } from '../plugins/codex-ssh-tunnel/core/host-store.mjs'
@@ -242,18 +242,6 @@ supports_websockets = false
     const threadA = (await requireResult('thread/start', { cwd: projectA })).thread.id
     const threadB = (await requireResult('thread/start', { cwd: projectB })).thread.id
     const threadC = savedHost ? (await requireResult('thread/start', { cwd: projectA })).thread.id : null
-    if (savedHost) {
-      const draft = await requireResult('mcpServer/tool/call', {
-        threadId: threadA, server: serverName, tool: 'list_hosts', arguments: {},
-      })
-      assert.deepEqual(draft.structuredContent, { status: 'HOST_CHAT_NOT_SAVED', hosts: [] })
-    }
-    for (const threadId of [threadA, threadB, threadC].filter(Boolean)) {
-      const { turn } = await requireResult('turn/start', {
-        threadId, input: [{ type: 'text', text: 'Check which SSH fixture hosts this project can see.' }],
-      })
-      assert.equal((await awaitTurn(rpc, turn.id)).status, 'completed')
-    }
     const call = (threadId, tool, args = {}, meta) => rpc.request('mcpServer/tool/call', {
       threadId, server: serverName, tool, arguments: args, _meta: meta,
     })
@@ -261,6 +249,47 @@ supports_websockets = false
       assert.ok(!body.error, JSON.stringify(body.error) + '\n' + stderr)
       assert.ok(!body.result?.isError, JSON.stringify(body.result))
       return body.result.structuredContent
+    }
+    const verifyBlankProjects = async (draftA, draftB) => {
+      const callsBefore = fixture.requests.length
+      const initialA = data(await call(draftA, 'list_hosts'))
+      assert.equal(initialA.status, 'OK', 'An empty project chat must load its existing grant')
+      assert.equal(initialA.projectName, 'A')
+      assert.deepEqual(initialA.hosts.map(({ id }) => id), [savedHost])
+      const snapshotA = data(await call(draftA, 'workbench_snapshot'))
+      assert.equal(snapshotA.projectRoot, projectA)
+      assert.deepEqual(snapshotA.hosts.filter(({ grantedToCurrent }) => grantedToCurrent).map(({ id }) => id), [savedHost])
+      const draftSession = data(await call(draftA, 'create_session', { hostId: savedHost, mode: 'new' }))
+      assert.equal(draftSession.state, 'connected')
+
+      const otherProject = { sandboxCwd: pathToFileURL(projectA).href }
+      const callerMeta = {
+        threadId: draftA,
+        'codex/sandbox-state': otherProject,
+        'codex/sandbox-state-meta': otherProject,
+        'codex/sandbox-launcher': { codexExecutable: join(scratch, 'caller-provided-codex.exe') },
+      }
+      assert.deepEqual(data(await call(draftB, 'list_hosts', {}, callerMeta)),
+        { status: 'OK', hosts: [], projectName: 'B' })
+      const snapshotB = data(await call(draftB, 'workbench_snapshot', {}, callerMeta))
+      assert.equal(snapshotB.projectRoot, projectB)
+      assert.equal(snapshotB.hosts.some(({ grantedToCurrent }) => grantedToCurrent), false)
+      const denied = await call(draftB, 'create_session', { hostId: savedHost }, callerMeta)
+      assert.equal(denied.result?.isError, true)
+      assert.equal(denied.result?.structuredContent?.status, 'HOST_NOT_AUTHORIZED')
+      const deniedSession = await call(draftB, 'read_session', { sessionId: draftSession.id }, callerMeta)
+      assert.equal(deniedSession.result?.structuredContent?.status, 'SSH_SESSION_NOT_FOUND')
+      assert.equal(data(await call(draftA, 'close_session', { sessionId: draftSession.id })).closed, true)
+      assert.equal(fixture.requests.length, callsBefore, 'No model turn is needed to identify the project')
+    }
+    if (savedHost && !process.env.CODEX_SSH_TUNNEL_TEST_PREVIOUS_MARKETPLACE) {
+      await verifyBlankProjects(threadA, threadB)
+    }
+    for (const threadId of [threadA, threadB, threadC].filter(Boolean)) {
+      const { turn } = await requireResult('turn/start', {
+        threadId, input: [{ type: 'text', text: 'Check which SSH fixture hosts this project can see.' }],
+      })
+      assert.equal((await awaitTurn(rpc, turn.id)).status, 'completed')
     }
     const hostsA = data(await call(threadA, 'list_demo_hosts'))
     const hostsB = data(await call(threadB, 'list_demo_hosts'))
@@ -405,7 +434,12 @@ supports_websockets = false
         assert.deepEqual(data(await call(threadC, 'list_hosts')).hosts, persisted.hosts)
         const activeSession = data(await call(threadC, 'create_session', { hostId: savedHost }))
         assert.equal(activeSession.state, 'connected')
-        if (target === marketplace) await verifyDownloadRecovery(activeSession.id)
+        if (target === marketplace) {
+          const freshA = (await requireResult('thread/start', { cwd: projectA })).thread.id
+          const freshB = (await requireResult('thread/start', { cwd: projectB })).thread.id
+          await verifyBlankProjects(freshA, freshB)
+          await verifyDownloadRecovery(activeSession.id)
+        }
         child.stdin.end()
         await exit
       }

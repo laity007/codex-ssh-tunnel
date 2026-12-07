@@ -19,6 +19,14 @@ const pluginDestination = join(destination, 'plugins', plugin)
 await mkdir(join(destination, '.agents', 'plugins'), { recursive: true })
 await cp(path('.agents', 'plugins', 'marketplace.json'), join(destination, '.agents', 'plugins', 'marketplace.json'))
 await cp(source, pluginDestination, { recursive: true })
+if (process.platform === 'win32') {
+  const mcpPath = join(pluginDestination, '.mcp.json')
+  const mcp = JSON.parse(await readFile(mcpPath, 'utf8'))
+  const server = mcp.mcpServers.codex_ssh_tunnel
+  server.command = 'cmd.exe'
+  server.args = ['/d', '/c', '.\\manager\\Start-Mcp.cmd']
+  await writeFile(mcpPath, JSON.stringify(mcp, null, 2) + '\n')
+}
 await cp(path('node_modules'), join(pluginDestination, 'node_modules'), {
   recursive: true,
   filter: (file) => {

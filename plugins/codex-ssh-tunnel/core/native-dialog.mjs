@@ -45,6 +45,10 @@ export async function runNativeDialog(request, { signal } = {}) {
     ], {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: false,
+      env: {
+        ...process.env,
+        CODEX_SSH_DIALOG_DRAFT_CONTEXT: request.draftContext ? JSON.stringify(request.draftContext) : '',
+      },
     })
     let stdout = ''
     let stderr = ''

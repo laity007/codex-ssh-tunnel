@@ -1,11 +1,12 @@
 import { basename, join } from 'node:path'
-import { hostThreadId, readHostCwd } from './codex-context.mjs'
+import { hostThreadId, resolveHostProject } from './codex-context.mjs'
 import { HostStore } from './host-store.mjs'
-import { canonicalDirectory, storageDirectory } from './local-storage.mjs'
+import { storageDirectory } from './local-storage.mjs'
 
 export async function listProjectHosts(meta, {
   path = join(storageDirectory(), 'hosts.sqlite'),
-  lookup = readHostCwd,
+  lookup,
+  draftCwd,
 } = {}) {
   const threadId = hostThreadId(meta)
   if (!threadId) return { status: 'HOST_THREAD_MISSING', hosts: [] }
@@ -18,7 +19,7 @@ export async function listProjectHosts(meta, {
   try {
     let root
     try {
-      root = await canonicalDirectory(await lookup(threadId, store.getCodexExecutable()))
+      ({ root } = await resolveHostProject(threadId, store.getCodexExecutable(), { lookup, draftCwd }))
     } catch (error) {
       return { status: error.code === 'HOST_CHAT_NOT_SAVED' ? error.code : 'HOST_PROJECT_UNAVAILABLE', hosts: [] }
     }
