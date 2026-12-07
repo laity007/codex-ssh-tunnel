@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { copyFile, cp, mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -61,14 +61,18 @@ test('installed Windows workbench starts twice without Node on PATH and lazily s
   const { stdout: executable } = await run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
     `. '${helper.replaceAll("'", "''")}'; Resolve-CodexExecutable`], processOptions)
   const codex = executable.trim()
-  const previous = join(scratch, 'previous-marketplace')
-  await cp(marketplace, previous, { recursive: true })
-  const mcpConfig = join('plugins', 'codex-ssh-tunnel', '.mcp.json')
-  await copyFile(join(repo, mcpConfig), join(previous, mcpConfig))
-  for (const root of [previous, marketplace]) {
-    await run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-      '-File', join(root, 'Install-Windows.ps1'), '-CodexExecutable', codex], processOptions)
-  }
+  await run(codex, ['plugin', 'marketplace', 'add', marketplace], processOptions)
+  await run(codex, ['plugin', 'add', 'codex-ssh-tunnel@codex-ssh-tunnel-local'], processOptions)
+  await run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', join(marketplace, 'Install-Windows.ps1'), '-CodexExecutable', codex], processOptions)
+
+  const { version } = JSON.parse(await readFile(join(pluginRoot, '.codex-plugin', 'plugin.json'), 'utf8'))
+  const cachedManifest = join(codexHome, 'plugins', 'cache', 'codex-ssh-tunnel-local', 'codex-ssh-tunnel', version, '.mcp.json')
+  const installedServer = JSON.parse(await readFile(cachedManifest, 'utf8')).mcpServers[server]
+  assert.ok(isAbsolute(installedServer.command), 'The installed workbench must start Node directly')
+  assert.match(installedServer.command, /\\node\.exe$/i)
+  assert.deepEqual(installedServer.args, ['./probe/server.mjs'])
+  assert.equal(installedServer.env.CODEX_SSH_TUNNEL_RUNTIME_CODEX, codex)
 
   stopBroker = () => run(process.execPath, [join(pluginRoot, 'core', 'stop-broker.mjs')], processOptions)
 

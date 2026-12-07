@@ -4,7 +4,7 @@ This package adds a project-scoped SSH workbench to Codex. The side tab has a sh
 
 ## Install
 
-Install Node.js 22.13 or newer. The Windows package looks for Node.js in standard installation locations and on PATH when it starts. Use a Codex CLI build with local marketplace support and sign in to Desktop. Extract the entire ZIP into a Windows user folder you plan to keep.
+Install Node.js 22.13 or newer. The Windows installer finds Node.js in standard installation locations or on PATH and saves its absolute path for Codex. Run the installer again if Node.js moves to a different path. Use a Codex CLI build with local marketplace support and sign in to Desktop. Extract the entire ZIP into a Windows user folder you plan to keep.
 
 In the extracted directory, run these commands in PowerShell.
 

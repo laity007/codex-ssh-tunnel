@@ -2,7 +2,7 @@
 
 面向 Codex 桌面端的多主机 SSH 与 SFTP 工作台。用户为本地项目选择可访问的 SSH 主机，在聊天旁打开终端和双栏文件管理器。模型通过本地 MCP 工具使用同一组授权，密码、私钥和口令由本机管理。
 
-**Windows 正式版 `v2.0.2`** 修复工作台冷启动，并支持在发送首条消息前识别项目和管理授权。下载 Windows ZIP 和对应的 SHA-256 校验文件，再按指南安装。 [GitHub Release](https://github.com/laity007/codex-ssh-tunnel/releases/tag/v2.0.2) · [Windows 使用指南](docs/windows-user-guide.md)
+**Windows 正式版 `v2.0.3`** 修复工作台冷启动，并支持在发送首条消息前识别项目和管理授权。下载 Windows ZIP 和对应的 SHA-256 校验文件，再按指南安装。 [GitHub Release](https://github.com/laity007/codex-ssh-tunnel/releases/tag/v2.0.3) · [Windows 使用指南](docs/windows-user-guide.md)
 
 - [V2 升级规划与技术可行性](docs/v2-development-plan.md)说明侧栏中的项目授权、主机库、隧道会话，以及切换项目和管理确认的设计。
 - [V1 开发规划](docs/development-plan.md)涵盖功能范围、架构、安全边界、迭代顺序、测试和发布条件。

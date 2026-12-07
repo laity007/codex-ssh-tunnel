@@ -109,7 +109,7 @@ async function resolveReaderExecutable(executable) {
 export class CodexThreadReader {
   #connection
 
-  async read(threadId, executable = 'codex') {
+  async read(threadId, executable = process.env.CODEX_SSH_TUNNEL_RUNTIME_CODEX || 'codex') {
     executable = await resolveReaderExecutable(executable)
     if (this.#connection?.executable !== executable) this.close()
     this.#connection ??= launchReader(executable)

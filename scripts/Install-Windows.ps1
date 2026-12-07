@@ -23,6 +23,29 @@ if (-not (Test-Path -LiteralPath (Join-Path $root '.agents\plugins\marketplace.j
     }
 }
 
+# The extracted package is the marketplace source that Codex copies into its
+# cache. Resolve both runtimes before registering it so MCP uses native stdio.
+if ($root -eq $PSScriptRoot) {
+    $mcpPath = Join-Path $root 'plugins\codex-ssh-tunnel\.mcp.json'
+    $mcp = Get-Content -Raw -LiteralPath $mcpPath | ConvertFrom-Json
+    $server = $mcp.mcpServers.codex_ssh_tunnel
+    $server.command = $node
+    $server.args = @('./probe/server.mjs')
+    if (-not $server.env) {
+        $server | Add-Member -NotePropertyName env -NotePropertyValue ([PSCustomObject]@{}) -Force
+    }
+    $server.env | Add-Member -NotePropertyName CODEX_SSH_TUNNEL_RUNTIME_CODEX -NotePropertyValue $CodexExecutable -Force
+    $temporaryManifest = $mcpPath + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [IO.File]::WriteAllText($temporaryManifest, ($mcp | ConvertTo-Json -Depth 10) + "`n", [Text.UTF8Encoding]::new($false))
+        [IO.File]::Replace($temporaryManifest, $mcpPath, [NullString]::Value)
+    } finally {
+        if (Test-Path -LiteralPath $temporaryManifest -PathType Leaf) {
+            Remove-Item -LiteralPath $temporaryManifest
+        }
+    }
+}
+
 $marketplaces = & $CodexExecutable plugin marketplace list --json
 if ($LASTEXITCODE -ne 0) { throw 'Failed to read Codex marketplace configuration.' }
 $previous = ($marketplaces | ConvertFrom-Json).marketplaces | Where-Object name -eq $marketplace
